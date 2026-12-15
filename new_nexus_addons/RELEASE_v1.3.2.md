@@ -9,8 +9,7 @@
 
 ### 이번 업데이트 (v1.3.2) — 새 기능 Inventory Plus (인벤 분류 보기)
 
-> ⚠️ 이 기능은 **yomae_menu(요메뉴) v1.1.5 에서 게임 안 확인을 마친 기능**을 옮긴 것입니다. **New Nexus Addons 자체로는 게임 안에서 시험하지 못했습니다.**
-> (검색 관련 마지막 수정 — 검색하면 맨 위로 · 탭에 결과가 없으면 "모두 보기" — 은 요메뉴에서도 아직 확인 전입니다.)
+> 이 기능은 yomae_menu(요메뉴) v1.1.5 의 기능을 옮긴 것으로, **New Nexus Addons 에서도 게임 안 확인을 마쳤습니다.**
 > 문제가 있으면 `addons/_nexus_addons/debug_log.txt` 를 보내 주세요.
 >
 > ⚠️ **yomae_menu(요메뉴)와 같이 켜지 마세요.** 둘 다 넣으면 이 기능은 시작하지 않고 채팅에 한 줄 알립니다. 둘 중 하나만 `data` 폴더에 두세요.
@@ -39,8 +38,7 @@
 
 ### What's new in v1.3.2 — new feature Inventory Plus (inventory category view)
 
-> ⚠️ This feature was **moved over from yomae_menu v1.1.5, where it was confirmed in game. New Nexus Addons itself has not been tested in game.**
-> (The last search fix - scroll to the top on search, fall back to "All" when the tab has no match - is not confirmed in yomae_menu yet either.)
+> This feature was moved over from yomae_menu v1.1.5 and **has been confirmed in game with New Nexus Addons as well.**
 > If something breaks, please send `addons/_nexus_addons/debug_log.txt`.
 >
 > ⚠️ **Do not run it together with yomae_menu.** With both loaded this feature stays off and says so in chat. Keep only one of them in the `data` folder.
@@ -69,8 +67,7 @@
 
 ### 今回の更新 (v1.3.2) — 新機能 Inventory Plus (インベントリ分類表示)
 
-> ⚠️ この機能は **yomae_menu v1.1.5 でゲーム内確認を終えた機能**を移したものです。**New Nexus Addons 自体はゲーム内で試せていません。**
-> (検索まわりの最後の修正 — 検索すると一番上へ・タブに結果がなければ「すべて」へ — は yomae_menu でもまだ確認前です。)
+> この機能は yomae_menu v1.1.5 の機能を移したもので、**New Nexus Addons でもゲーム内確認を終えています。**
 > 問題があれば `addons/_nexus_addons/debug_log.txt` を送ってください。
 >
 > ⚠️ **yomae_menu と同時に入れないでください。** 両方入れるとこの機能は起動せず、チャットに1行お知らせします。`data` フォルダにはどちらか一方だけを置いてください。
