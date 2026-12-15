@@ -9,7 +9,7 @@
 
 ### 이번 업데이트 (v1.3.1) — 게임 UI 개편 패치 대응 2차
 
-> ⚠️ 이번 수정은 **yomae_menu(요메뉴) v1.1.5 에서 게임 안 확인을 마친 수정**을 옮긴 것입니다. **New Nexus Addons 자체로는 게임 안에서 시험하지 못했습니다.**
+> 이번 수정은 yomae_menu(요메뉴) v1.1.5 의 수정을 옮긴 것으로, **New Nexus Addons 에서도 게임 안 확인을 마쳤습니다.**
 > 문제가 있으면 `addons/_nexus_addons/debug_log.txt` 를 보내 주세요.
 >
 > ⚠️ **yomae_menu(요메뉴)와 같이 켜지 마세요.** 같은 이름을 쓰는 부분이 있어 둘을 같이 넣으면 충돌합니다. 둘 중 하나만 `data` 폴더에 두세요.
@@ -48,7 +48,7 @@
 
 ### What's new in v1.3.1 — game UI update support, part 2
 
-> ⚠️ These fixes were **moved over from yomae_menu v1.1.5, where they were confirmed in game. New Nexus Addons itself has not been tested in game.**
+> These fixes were moved over from yomae_menu v1.1.5 and **have been confirmed in game with New Nexus Addons as well.**
 > If something breaks, please send `addons/_nexus_addons/debug_log.txt`.
 >
 > ⚠️ **Do not run it together with yomae_menu.** They share names and conflict; keep only one of them in the `data` folder.
@@ -87,7 +87,7 @@
 
 ### 今回の更新 (v1.3.1) — ゲームUI改編パッチ対応 その2
 
-> ⚠️ 今回の修正は **yomae_menu v1.1.5 でゲーム内確認を終えた修正**を移したものです。**New Nexus Addons 自体はゲーム内で試せていません。**
+> 今回の修正は yomae_menu v1.1.5 の修正を移したもので、**New Nexus Addons でもゲーム内確認を終えています。**
 > 問題があれば `addons/_nexus_addons/debug_log.txt` を送ってください。
 >
 > ⚠️ **yomae_menu と同時に入れないでください。** 同じ名前を使う部分があり、両方入れると競合します。`data` フォルダにはどちらか一方だけを置いてください。
