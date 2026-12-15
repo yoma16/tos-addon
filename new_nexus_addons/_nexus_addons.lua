@@ -65,12 +65,13 @@
 -- 1.2.7 "IP: the understaffed-entry auto-allow now works for every auto-match entry - 540/560 Singularity and 560 Challenge (party) - instead of 540 Singularity only. The setting keeps its place and saved value; its label and the confirmation now name the dungeon. CCH: the auto warehouse close after taking a set now really closes the warehouse window - it used to leave the window up, which kept inventory right-click bound to warehouse deposit and blocked right-click card equip until ESC"
 -- 1.2.8 "Team warehouse deposits work again after the KR client update of 2026-11-10 (rev 411246), which made the server reject a deposit aimed at a slot already holding another item. AWH (auto deposit, right-click, Shift+right-click amount), CCH (set, gem and card deposit) and the monster card changer now pick the slot the way the client does - the stack slot of the same item, else a free slot - instead of guessing it from the tab counter"
 -- 1.2.9 "Bug fixes. Framework: a relay-only hook whose handler is not registered this entry (feature turned off, or its init stopped early) now runs the game's original function instead of swallowing the call - this could leave market cabinet collect and channel move doing nothing until the game was restarted; a relayed call nobody picks up within 0.1s also falls back to the original. IP: raid A/S buttons and the Indun List Viewer entry go through the entry stepper (press auto-match only once the window is really open) instead of a fixed 0.3s delay; H entry for dungeons the client now opens server-side (e.g. the earring raid) uses the same request as the game, so auto-match works; the JSR row shows today's boss icon and a tooltip (the panel now asks the server); the 560 Singularity ticket tooltips list the real order (untradable before buying). AWH: a stack in a locked team-warehouse slot is no longer chosen as the deposit slot. Sub Map: changing a setting no longer resets the position, a saved spot with one zero axis is kept, dragging in minimap mode no longer overwrites the normal spot. Sub Slotset: equipment with per-item options (earrings, icor) shows the registered item's own tooltip"
+-- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.2.9"
+local ver = "1.3.0"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -135,13 +136,72 @@ function g.mkdir_new_folder()
     create_folder(user_folder, user_file_path)
 end
 
+-- ===== 에러 가드 (v1.3.0) / error guard =====
+-- 훅 핸들러 · 대체 함수에서 난 Lua 에러를 debug_log.txt 에 남기고 거기서 끝낸다(호출한 게임 코드로 번지지 않게).
+--   2026-12-15 UI 개편 패치 뒤 어떤 기능이 새 클라와 어긋나는지 로그 한 번으로 알 수 있게 하려는 것이다.
+--   한 함수당 세션에 20줄까지만 남긴다. 🔴 감싼 함수를 다시 "원본"으로 잡지 않도록, 건 래퍼 값을 g.GUARDED 에 적어 비교한다
+-- errors in hook handlers / replacements are logged and stopped here; the wrapper value is remembered so it is never wrapped twice
+local function nexus_pack(...)
+    return {
+        n = select("#", ...),
+        ...
+    }
+end
+
+function g.guard_report(name, err)
+    g.GUARD_ERR = g.GUARD_ERR or {}
+    local n = (g.GUARD_ERR[name] or 0) + 1
+    g.GUARD_ERR[name] = n
+    if n <= 20 then
+        g.log_to_file(string.format("ERROR %s: %s", tostring(name), tostring(err)))
+    end
+end
+
+-- 함수 하나를 감싼 새 함수를 돌려준다 / returns a pcall wrapper of fn
+function g.guard_func(name, fn)
+    return function(...)
+        local r = nexus_pack(pcall(fn, ...))
+        if r[1] then
+            return table.unpack(r, 2, r.n)
+        end
+        g.guard_report(name, r[2])
+    end
+end
+
+-- 전역 함수 이름 하나를 감싼다(이미 감쌌으면 그대로) / wrap a global handler by name, once
+function g.guard_global(name)
+    g.GUARDED = g.GUARDED or {}
+    local cur = _G[name]
+    if type(cur) ~= "function" or g.GUARDED[name] == cur then
+        return
+    end
+    local wrapped = g.guard_func(name, cur)
+    g.GUARDED[name] = wrapped
+    _G[name] = wrapped
+end
+
 function g.setup_hook_and_event(my_addon, origin_func_name, my_func_name, bool)
     g.FUNCS = g.FUNCS or {}
     if not g.FUNCS[origin_func_name] then
         g.FUNCS[origin_func_name] = _G[origin_func_name]
     end
     local origin_func = g.FUNCS[origin_func_name]
+    -- 2026-12-15 UI 패치: 클라에서 **없어진 함수**에는 훅을 걸지 않는다. 걸면 원본이 nil 인 전역이 생기고,
+    --   클라가 그 이름을 아직 콜백 문자열로 넘기는 곳(예: _END_REFORGE_REINFORCE_EXEC)에서 nil 호출 에러가 난다
+    -- never hook a name the client no longer defines: the wrapper would call nil
+    if type(origin_func) ~= "function" then
+        g.FUNCS[origin_func_name] = nil
+        g.patch_skip("hook", origin_func_name)
+        return
+    end
     local function hooked_function(...)
+        -- 재진입 차단: 자기 방송 도중에 다시 불리면 원본만 부른다(방송 고리가 생기면 네이티브 스택이 먼저 터진다 —
+        --   yomae_menu v1.1.0 의 BUFF_ON_MSG 스택 오버플로 크래시와 같은 꼴)
+        -- re-entered from inside its own broadcast: run the original only, so a handler loop cannot overflow the stack
+        g.HOOK_BUSY = g.HOOK_BUSY or {}
+        if g.HOOK_BUSY[origin_func_name] then
+            return origin_func(...)
+        end
         local original_results
         if bool == true then
             original_results = {origin_func(...)}
@@ -178,7 +238,13 @@ function g.setup_hook_and_event(my_addon, origin_func_name, my_func_name, bool)
                 ReserveScript(string.format("_nexus_addons_hook_fallback('%s')", origin_func_name), 0.15)
             end
         end
-        imcAddOn.BroadMsg(origin_func_name)
+        -- pcall: 방송이 에러로 끝나도 표시가 남지 않게 / never leave the busy mark behind
+        g.HOOK_BUSY[origin_func_name] = true
+        local ok_cast, err_cast = pcall(imcAddOn.BroadMsg, origin_func_name)
+        g.HOOK_BUSY[origin_func_name] = nil
+        if not ok_cast then
+            g.log_to_file("[hook] broadcast FAILED: " .. tostring(origin_func_name) .. ": " .. tostring(err_cast))
+        end
         if original_results then
             return table.unpack(original_results)
         else
@@ -186,6 +252,7 @@ function g.setup_hook_and_event(my_addon, origin_func_name, my_func_name, bool)
         end
     end
     _G[origin_func_name] = hooked_function
+    g.guard_global(my_func_name)
     if not g.REGISTER[origin_func_name .. my_func_name] then -- g.REGISTERはON_INIT内で都度初期化
         g.REGISTER[origin_func_name .. my_func_name] = true
         my_addon:RegisterMsg(origin_func_name, my_func_name)
@@ -234,10 +301,15 @@ function g.setup_hook(my_func, origin_func_name)
     local addon_upper = string.upper(addon_name)
     local replace_name = addon_upper .. "_REPLACE_" .. origin_func_name
     g.FUNCS = g.FUNCS or {}
+    -- 클라에 없는 함수는 대체하지 않는다(아무도 안 부르는 전역만 생긴다) / nothing to replace
+    if type(_G[replace_name]) ~= "function" and type(_G[origin_func_name]) ~= "function" then
+        g.patch_skip("hook", origin_func_name)
+        return
+    end
     if not _G[replace_name] then
         _G[replace_name] = _G[origin_func_name]
     end
-    _G[origin_func_name] = my_func
+    _G[origin_func_name] = g.guard_func(origin_func_name, my_func)
     g.FUNCS[origin_func_name] = _G[replace_name]
 end
 
@@ -425,6 +497,494 @@ function g.log_to_file(message)
     end
 end
 
+
+-- ===== 2026-12-15 UI 개편 패치(rev 417421) 공용 도우미 / helpers for the redesigned client =====
+-- 새 인벤은 "고정 칸 가방"(INV_FIXED_*)이고 장비 칸은 다른 창(INV_EQUIP_FRAME_NAME = inventory_old)에 있다.
+-- 옛 클라(트리 인벤)에서도 그대로 돌게 전부 "있으면 새 방식, 없으면 옛 방식" 으로 쓴다.
+-- 근거: client/kr/extract/addon.ipf/inventory/inventory.lua · inventory_old/ · ui.ipf/uiscp/lib_inventory.lua
+
+-- true = 새 고정 칸 인벤 / the fixed-slot inventory of the new client
+function g.inv_is_fixed()
+    return type(_G["INV_FIXED_DRAW_ALL"]) == "function"
+end
+
+-- 옛 인벤의 종류 탭(전체/장비/카드/젬…)을 고른다. 새 인벤에서 inventype_Tab 은 **가방 탭**이라
+-- 누르면 보던 가방이 바뀐다 → 새 인벤에서는 아무것도 하지 않는다(아이템은 guid 로 다루므로 탭과 무관)
+function g.inv_select_tab(index)
+    if g.inv_is_fixed() then
+        return
+    end
+    local inventory = ui.GetFrame("inventory")
+    local tab = inventory and GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
+    if tab then
+        AUTO_CAST(tab)
+        tab:SelectTab(index)
+    end
+end
+
+-- 착용 장비 칸(RH · LH · SEAL …)이 있는 창. 숨겨져 있어도 EQUIP_ITEM_LIST_* 메시지로 갱신된다
+function g.equip_frame()
+    local name = _G["INV_EQUIP_FRAME_NAME"]
+    local frame = type(name) == "string" and ui.GetFrame(name) or nil
+    return frame or ui.GetFrame("inventory")
+end
+
+-- 착용 장비 칸 하나(없으면 nil) / one equipment slot control, nil when missing
+function g.equip_slot(spot_name)
+    local frame = g.equip_frame()
+    local slot = frame and GET_CHILD_RECURSIVELY(frame, spot_name)
+    if slot then
+        AUTO_CAST(slot)
+    end
+    return slot
+end
+
+-- 인벤에 붙이는 nexus 버튼 자리 / where nexus puts its inventory buttons. 옛 인벤은 장비 칸 아래 버튼 줄(y=345)이었는데 새 인벤에서 그 자리는
+-- 아이템 칸 한가운데다 → 새 인벤에서는 제목 줄(높이 44, 제목 글자 46~246, 오른쪽 끝에 도움말 · 닫기)의 빈 곳에 한 줄로 놓는다
+--   아래 표는 **처음 만들 때의 자리**일 뿐이고, 만든 0.1초 뒤 g.inv_title_layout 이 보이는 버튼만 왼쪽부터 다시 채운다
+--   (제목 글자 오른쪽 ~ 도움말 버튼 왼쪽, 간격 일정) / visible buttons are re-packed left to right 0.1s after creation
+local nexus_inv_btn_slot = {
+    mcc = 150,
+    cch_setting = 184,
+    cch_in_btn = 218,
+    cch_out_btn = 252,
+    job_change_helper_toggle = 286,
+    icor_pic = 320,
+    btn_pic = 354,
+    no_check_btn = 388
+}
+-- 제목 줄에 놓는 순서(왼쪽부터) / left-to-right order on the title row
+local nexus_inv_btn_order = {"mcc", "cch_setting", "cch_in_btn", "cch_out_btn", "job_change_helper_toggle", "icor_pic",
+                             "btn_pic", "no_check_btn"}
+function g.inv_btn_xy(name, old_x, old_y)
+    if g.inv_is_fixed() and nexus_inv_btn_slot[name] then
+        g.inv_title_layout_later()
+        return nexus_inv_btn_slot[name], 7
+    end
+    return old_x, old_y
+end
+
+-- 제목 줄 버튼 다시 놓기를 0.1초 뒤로 예약한다(버튼을 만들거나 지운 직후에 부른다). 예약은 하나만 —
+-- 1초가 지나도록 안 돌았으면(맵 이동으로 사라졌다) 없는 것으로 본다
+function g.inv_title_layout_later()
+    local now = imcTime.GetAppTimeMS()
+    if g.inv_title_pending ~= nil and now - g.inv_title_pending < 1000 then
+        return
+    end
+    g.inv_title_pending = now
+    ReserveScript("_nexus_addons_inv_title_layout()", 0.1)
+end
+
+function _nexus_addons_inv_title_layout()
+    g.inv_title_pending = nil
+    pcall(g.inv_title_layout)
+end
+
+-- 인벤 제목 줄의 nexus 버튼을 **보이는 것만** 왼쪽부터 한 줄로 놓는다. 인벤이 닫혀 있으면 아무것도 안 한다
+-- (버튼을 만들 때마다 다시 부른다 / re-run whenever a button is created)
+--   왼쪽 끝 = 제목 글자("인벤토리") 오른쪽, 오른쪽 끝 = 도움말(?) 버튼 왼쪽 12px. 자리가 모자라면 왼쪽으로 당긴다
+function g.inv_title_layout()
+    if not g.inv_is_fixed() then
+        return
+    end
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or inventory:IsVisible() ~= 1 then
+        return
+    end
+    local gap = 6
+    local list, total = {}, 0
+    for _, name in ipairs(nexus_inv_btn_order) do
+        local ctrl = inventory:GetChild(name)
+        if ctrl ~= nil and ctrl:IsVisible() == 1 then
+            local w = ctrl:GetWidth()
+            list[#list + 1] = ctrl
+            total = total + w + (#list > 1 and gap or 0)
+        end
+    end
+    if #list == 0 then
+        return
+    end
+    -- 제목 글자의 끝: xml 은 x 46 · 폭 200(고정)이고 글자는 그보다 짧다 → 글자 폭을 물어보고, 못 믿겠으면 46 + 100
+    local left = 146
+    local title = inventory:GetChild("title")
+    if title ~= nil then
+        AUTO_CAST(title)
+        local ok, tw = pcall(title.GetTextWidth, title)
+        tw = ok and tonumber(tw) or nil
+        local tx = title:GetX()
+        if tx < 0 or tx > 200 then
+            tx = 46
+        end
+        if tw ~= nil and tw >= 30 and tw <= 180 then
+            left = tx + tw
+        else
+            left = tx + 100
+        end
+    end
+    left = left + 14
+    local right = 606
+    local question = inventory:GetChild("question")
+    if question ~= nil and question:IsVisible() == 1 then
+        local qx = question:GetX()
+        if qx >= 400 and qx <= inventory:GetWidth() then
+            right = qx
+        end
+    end
+    right = right - 12
+    local x = left
+    if x + total > right then
+        x = math.max(60, right - total)
+    end
+    for _, ctrl in ipairs(list) do
+        local w, h = ctrl:GetWidth(), ctrl:GetHeight()
+        local y = math.floor((44 - h) / 2)
+        if ctrl:GetX() ~= x or ctrl:GetY() ~= y then
+            ctrl:SetOffset(x, y)
+        end
+        x = x + w + gap
+    end
+end
+
+-- 인벤 빈칸 수. 옛 클라의 전역 MAX_INV_COUNT 는 새 클라에 없다(yomae_menu v1.1.5 인게임: "arithmetic on a nil value (global 'MAX_INV_COUNT')").
+--   새 클라가 장비를 벗기 전에 보는 것과 같은 순서로 구한다: GetEmptyItemSlotCount()(status.lua 의 벗기 검사) →
+--   INV_USER_SLOT_LIMIT − 개수(inventory.lua:1103 의 칸 사용량 표시) → MAX_INV_COUNT − 개수(옛 클라) → 모르면 넉넉한 값
+-- free inventory slots, by whatever the running client offers
+function g.inv_free_count()
+    local count = session.GetInvItemList():Count()
+    local fn = _G["GetEmptyItemSlotCount"]
+    if type(fn) == "function" then
+        local ok, n = pcall(fn)
+        if ok and tonumber(n) then
+            return tonumber(n), count
+        end
+    end
+    local limit = tonumber(_G["INV_USER_SLOT_LIMIT"]) or tonumber(_G["MAX_INV_COUNT"])
+    if limit then
+        return limit - count, count
+    end
+    return 999, count
+end
+
+-- 패치로 없어진 컨트롤 · 함수를 만났을 때 한 번만 로그에 남긴다 / log a missing client piece once per session
+g.patch_skip_logged = g.patch_skip_logged or {}
+function g.patch_skip(feature, what)
+    local key = tostring(feature) .. "|" .. tostring(what)
+    if g.patch_skip_logged[key] then
+        return
+    end
+    g.patch_skip_logged[key] = true
+    g.log_to_file(string.format("[patch] %s: %s 없음 -> 건너뜀 (2026-12-15 UI 패치)", tostring(feature), tostring(what)))
+end
+
+-- HUD 편집기(새 클라의 hud_editor)가 이 창의 자리를 맡고 있나 = 사용자가 HUD 편집기에서 그 창 자리를 저장했다.
+--   v1.3.0 정책: 맡고 있으면 nexus 는 그 창을 SetPos 하지 않는다(편집기에 저장한 자리를 덮어쓰지 않는다)
+-- true when the client's HUD editor holds a saved position for this frame; nexus then leaves its position alone
+function g.hud_editor_owns(frame_name)
+    local fn = _G["HUD_EDITOR_IS_MANAGED"]
+    if type(fn) ~= "function" then
+        return false
+    end
+    local ok, owned = pcall(fn, frame_name, true)
+    return ok and owned == true
+end
+
+-- ============================================================
+-- 옛 인벤 분류표 (2026-12-15) — g.item_old_category(item_cls)
+--   옛 인벤 · 팀 창고 목록의 "종류 탭 > 트리 그룹 > 분류 슬롯셋" 은 ies 의 inven_baseid 표(164줄)에서 나왔다.
+--   새 클라(rev 417421~)는 그 표를 **런타임에 읽지 못한다**: yomae_menu v1.1.5 인게임 로그에서 팀 창고 아이템 287종이 전부
+--   GetInvenBaseID · GetClassByNumProp("inven_baseid") · GetClass("inven_baseid", 분류) 셋 다 nil 이었다(클라 lua 도 이 표를 한 번도 안 읽는다).
+--   → 표를 여기에 그대로 옮겨 둔다(출처: client/kr/extract/ies.ipf/inven_baseid.ies, 줄 순서 = 옛 트리의 표시 순서).
+--   아이템 → 분류 이름은 새 클라의 INV_ITEM_CATEGORY(item_cls)(lib_inventory.lua:226, 옛 sset_<분류> 와 같은 값)로 얻고,
+--   그 함수가 없으면(옛 클라) 같은 규칙을 여기서 흉내 낸다. 표에 없는 분류 · 분류 없는 아이템은 **"기타 (분류 없음)"** 줄로 간다 — nil 을 돌려주지 않는다.
+--   한 줄 = "ClassName|TreeGroup|TreeGroupCaption|TreeSSetTitle|InvenTabName|MergedTreeTitle|BaseID"
+--   · InvenTabName = 옛 종류 탭 11종(Equip · Consume · Etc · Gem · Card · Premium · Recipe · Quest · Housing · Pharmacy · Unused)
+--   · TreeGroup / TreeGroupCaption = 트리의 큰 묶음과 그 제목(장비 · 소모품 · 재료 …), TreeSSetTitle = 분류 제목(한손검 · 물약 …)
+--   · MergedTreeTitle ~= "NO" 이면 여러 분류가 그 이름의 슬롯셋 하나(sset_<MergedTreeTitle>)를 같이 쓴다
+--   ⚠️ 제목은 한국어 원문이다(옛 클라는 ies 사전 번역을 탔다). 일본어 · 영어 클라에서도 한국어로 나온다
+-- the old inventory category table, embedded because the new client no longer serves the inven_baseid class
+-- ============================================================
+local nexus_old_inv_src = {
+    "Premium_Consume|Premium|프리미엄|소비|Premium|NO|5001",
+    "Premium_Special|Premium|프리미엄|장비 강화 소재|Premium|NO|10001",
+    "Premium_Costume|Premium|프리미엄|코스튬|Premium|NO|15001",
+    "Premium_Wing|Premium|프리미엄|등 코스튬|Premium|NO|20001",
+    "Premium_EffectCostume|Premium|프리미엄|이펙트 코스튬|Premium|NO|25001",
+    "Look_Wig|Premium|프리미엄|가발|Premium|NO|30001",
+    "Premium_Helmet|Premium|프리미엄|헬멧|Premium|NO|35001",
+    "Look_Lens|Premium|프리미엄|렌즈|Premium|NO|40001",
+    "Weapon_Bow|EquipGroup|장비|주 무기|Equip|Weapon|45001",
+    "Weapon_Mace|EquipGroup|장비|주 무기|Equip|Weapon|50001",
+    "Weapon_Musket|EquipGroup|장비|주 무기|Equip|Weapon|55001",
+    "Weapon_Rapier|EquipGroup|장비|주 무기|Equip|Weapon|60001",
+    "Weapon_Spear|EquipGroup|장비|주 무기|Equip|Weapon|65001",
+    "Weapon_Staff|EquipGroup|장비|주 무기|Equip|Weapon|70001",
+    "Weapon_Sword|EquipGroup|장비|주 무기|Equip|Weapon|75001",
+    "Weapon_THBow|EquipGroup|장비|주 무기|Equip|Weapon|80001",
+    "Weapon_THMace|EquipGroup|장비|주 무기|Equip|Weapon|85001",
+    "Weapon_THSpear|EquipGroup|장비|주 무기|Equip|Weapon|90001",
+    "Weapon_THStaff|EquipGroup|장비|주 무기|Equip|Weapon|95001",
+    "Weapon_THSword|EquipGroup|장비|주 무기|Equip|Weapon|100001",
+    "Weapon_Cannon|EquipGroup|장비|주 무기|Equip|Weapon|105001",
+    "Weapon_Dagger|EquipGroup|장비|보조 무기|Equip|SubWeapon|110001",
+    "Weapon_Pistol|EquipGroup|장비|보조 무기|Equip|SubWeapon|115001",
+    "Armor_Boots|EquipGroup|장비|방어구|Equip|Armor|120001",
+    "Armor_Gloves|EquipGroup|장비|방어구|Equip|Armor|125001",
+    "Armor_Pants|EquipGroup|장비|방어구|Equip|Armor|130001",
+    "Armor_Shield|EquipGroup|장비|방어구|Equip|Armor|135001",
+    "Armor_Shirt|EquipGroup|장비|방어구|Equip|Armor|140001",
+    "Accessory_Neck|EquipGroup|장비|목걸이|Equip|NO|145001",
+    "Accessory_Band|EquipGroup|장비|팔찌|Equip|NO|150001",
+    "HairAcc_Acc1|EquipGroup|장비|헤어 코스튬1|Equip|NO|155001",
+    "HairAcc_Acc2|EquipGroup|장비|헤어 코스튬2|Equip|NO|160001",
+    "HairAcc_Acc3|EquipGroup|장비|헤어 코스튬3|Equip|NO|165001",
+    "Outer|EquipGroup|장비|코스튬|Equip|Costume|170001",
+    "Look_Costume|EquipGroup|장비|코스튬|Equip|Costume|175001",
+    "Look_Helmet|EquipGroup|장비|헬멧|Equip|NO|180001",
+    "Look_Armband|EquipGroup|장비|암밴드|Equip|NO|185001",
+    "Look_SPCostume|EquipGroup|장비|스페셜 코스튬|Equip|NO|190001",
+    "ChangeEquip_Mace|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|195001",
+    "ChangeEquip_Musket|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|200001",
+    "ChangeEquip_Pistol|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|205001",
+    "ChangeEquip_Rapier|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|210001",
+    "ChangeEquip_Shield|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|215001",
+    "ChangeEquip_Staff|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|220001",
+    "ChangeEquip_Sword|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|225001",
+    "ChangeEquip_THBow|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|230001",
+    "ChangeEquip_THMace|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|235001",
+    "ChangeEquip_THStaff|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|240001",
+    "ChangeEquip_THSword|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|245001",
+    "Look_Toy|EquipGroup|장비|장난감|Equip|NO|250001",
+    "OPTMisc_Jewel|NonEquipGroup|아이템|인챈트 쥬얼|Consume|NO|255001",
+    "Consume_ConsumeSp|NonEquipGroup|아이템|장비 강화 소재|Consume|NO|260001",
+    "Consume_Potion|NonEquipGroup|아이템|소비|Consume|Consume|265001",
+    "Consume_Scroll|NonEquipGroup|아이템|소비|Consume|Consume|270001",
+    "Consume_Cube|Cube|큐브|큐브|Consume|NO|275001",
+    "Consume_Jungtan|NonEquipGroup|아이템|소비|Consume|Consume|280001",
+    "Consume_PopUp|NonEquipGroup|아이템|팝업북|Consume|NO|285001",
+    "Consume_Orgel|NonEquipGroup|아이템|오르골|Consume|NO|290001",
+    "Consume_Toy|NonEquipGroup|아이템|장난감|Consume|NO|295001",
+    "Gem|Gem|젬|젬|Gem|NO|300001",
+    "Gem_GemAddExp|Gem|젬|젬 연마제|Gem|NO|305001",
+    "Gem_GemRed|Gem|젬|레드 젬|Gem|NO|310001",
+    "Gem_GemGreen|Gem|젬|그린 젬|Gem|NO|315001",
+    "Gem_GemBlue|Gem|젬|블루 젬|Gem|NO|320001",
+    "Gem_GemYellow|Gem|젬|옐로우 젬|Gem|NO|325001",
+    "Gem_GemWhite|Gem|젬|화이트 젬|Gem|NO|330001",
+    "Gem_GemSkill|Gem|젬|스킬 젬|Gem|NO|335001",
+    "Card_Summon|Card|카드|카드첩|Card|NO|340001",
+    "Card_CardAddExp|Card|카드|강화용 카드|Card|NO|345001",
+    "Card_CardGoddess|Card|카드|가디스 카드|Card|NO|350001",
+    "Card_CardLeg|Card|카드|레전드 카드|Card|NO|355001",
+    "Card_CardGreen|Card|카드|그린 카드|Card|NO|360001",
+    "Card_CardRed|Card|카드|레드 카드|Card|NO|365001",
+    "Card_CardBlue|Card|카드|블루 카드|Card|NO|370001",
+    "Card|Card|카드|카드|Card|NO|375001",
+    "Card_CardPurple|Card|카드|퍼플 카드|Card|NO|380001",
+    "Misc_Special|Material|재료|장비 강화 소재|Etc|NO|385001",
+    "Misc_MiscSkill|Material|재료|스킬 재료|Etc|NO|390001",
+    "OPTMisc_IcorArmor|Material|재료|아이커|Etc|Icor|395001",
+    "OPTMisc_IcorWeapon|Material|재료|아이커|Etc|Icor|400001",
+    "Misc_Mineral|Material|재료|광물|Etc|NO|405001",
+    "Misc_Usual|Material|재료|기본|Etc|NO|410001",
+    "Misc_Etc|Material|재료|기타|Etc|NO|415001",
+    "Misc_Quest|Material|재료|퀘스트|Quest|NO|420001",
+    "Quest|QuestGroup|퀘스트|퀘스트|Quest|NO|425001",
+    "Misc_Collect|Material|재료|컬렉션|Etc|NO|430001",
+    "Recipe_Weapon|Recipe|제작서|무기|Recipe|NO|435001",
+    "Recipe_Armor|Recipe|제작서|방어구|Recipe|NO|440001",
+    "Recipe_Accessory|Recipe|제작서|장신구|Recipe|NO|445001",
+    "Recipe_Premium|Recipe|제작서|프리미엄|Recipe|NO|450001",
+    "Recipe|Recipe|제작서|기타|Recipe|NO|455001",
+    "PetWeapon|PetEquipGroup|컴패니언장비|무기|Equip|NO|460001",
+    "PetArmor|PetEquipGroup|컴패니언장비|방어구|Equip|NO|465001",
+    "Unused|Unused|사용안함[인벤에서 안보임]|사용안함[인벤에서 안보임]|Unused|NO|470001",
+    "ChangeEquip_Cannon|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|475001",
+    "ChangeEquip_Spear|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|480001",
+    "ChangeEquip_THSpear|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|485001",
+    "ChangeEquip_Bow|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|490001",
+    "ChangeEquip_Dagger|EquipGroup|장비|외형 변경 장비|Equip|ChangeEquip|495001",
+    "Look_Wing|EquipGroup|장비|등 코스튬|Equip|NO|500001",
+    "Accessory_Seal|EquipGroup|장비|인장|Equip|NO|505001",
+    "Premium_Doll|Premium|프리미엄|인형|Premium|NO|510001",
+    "HiddenAbility_Misc|HiiddenAbility|아츠|재료|Etc|NO|515001",
+    "HiddenAbility_Cube|HiiddenAbility|아츠|미식별|Etc|NO|520001",
+    "HiddenAbility_Collection|HiiddenAbility|아츠|전집|Etc|NO|525001",
+    "HiddenAbility_Swordbook|HiiddenAbility|아츠|신비한 서: 소드맨|Etc|NO|530001",
+    "HiddenAbility_Wizardbook|HiiddenAbility|아츠|신비한 서: 위저드|Etc|NO|535001",
+    "HiddenAbility_Clericbook|HiiddenAbility|아츠|신비한 서: 클레릭|Etc|NO|540001",
+    "HiddenAbility_Scoutbook|HiiddenAbility|아츠|신비한 서: 스카우트|Etc|NO|545001",
+    "HiddenAbility_Archerbook|HiiddenAbility|아츠|신비한 서: 아처|Etc|NO|550001",
+    "Housing_Furniture|Housing|길드 하우징|조경|Housing|Furniture|555001",
+    "Housing_Laboratory|Housing|길드 하우징|시설|Housing|Laboratory|560001",
+    "Housing_Contract|Housing|길드 하우징|계약서|Housing|Contract|565001",
+    "Consume_Book|NonEquipGroup|아이템|책|Consume|NO|570001",
+    "OPTMisc_IcorWeaponSword|Material|재료|아이커|Etc|Icor|575001",
+    "OPTMisc_IcorWeaponTHSword|Material|재료|아이커|Etc|Icor|580001",
+    "OPTMisc_IcorWeaponMace|Material|재료|아이커|Etc|Icor|585001",
+    "OPTMisc_IcorWeaponTHMace|Material|재료|아이커|Etc|Icor|590001",
+    "OPTMisc_IcorWeaponBow|Material|재료|아이커|Etc|Icor|595001",
+    "OPTMisc_IcorWeaponTHBow|Material|재료|아이커|Etc|Icor|600001",
+    "OPTMisc_IcorWeaponPistol|Material|재료|아이커|Etc|Icor|605001",
+    "OPTMisc_IcorWeaponMusket|Material|재료|아이커|Etc|Icor|610001",
+    "OPTMisc_IcorWeaponSpear|Material|재료|아이커|Etc|Icor|615001",
+    "OPTMisc_IcorWeaponTHSpear|Material|재료|아이커|Etc|Icor|620001",
+    "OPTMisc_IcorWeaponDagger|Material|재료|아이커|Etc|Icor|625001",
+    "OPTMisc_IcorWeaponCannon|Material|재료|아이커|Etc|Icor|630001",
+    "OPTMisc_IcorWeaponStaff|Material|재료|아이커|Etc|Icor|635001",
+    "OPTMisc_IcorWeaponTHStaff|Material|재료|아이커|Etc|Icor|640001",
+    "OPTMisc_IcorWeaponRapier|Material|재료|아이커|Etc|Icor|645001",
+    "OPTMisc_IcorArmorShield|Material|재료|아이커|Etc|Icor|650001",
+    "OPTMisc_IcorArmorShirt|Material|재료|아이커|Etc|Icor|655001",
+    "OPTMisc_IcorArmorPants|Material|재료|아이커|Etc|Icor|660001",
+    "OPTMisc_IcorArmorGloves|Material|재료|아이커|Etc|Icor|665001",
+    "OPTMisc_IcorArmorBoots|Material|재료|아이커|Etc|Icor|670001",
+    "Look_Skin|Premium|프리미엄|스킨|Premium|NO|675001",
+    "PHousing_Furniture|PHousing|개인 하우징|가구|Housing|PFurniture|680001",
+    "PHousing_Carpet|PHousing|개인 하우징|카펫|Housing|PCarpet|685001",
+    "PHousing_Wall|PHousing|개인 하우징|벽장식|Housing|PWall|690001",
+    "Weapon_Trinket|EquipGroup|장비|보조 무기|Equip|SubWeapon|695001",
+    "Accessory_Ark|EquipGroup|장비|아크|Equip|NO|700001",
+    "OPTMisc_IcorWeaponTrinket|Material|재료|아이커|Etc|Icor|705001",
+    "Look_Designcut|Premium|프리미엄|디자인 컷|Premium|NO|710001",
+    "Ancient_Card|Ancient|어시스터|카드|Consume|NO|715001",
+    "Ancient_CardBook|Ancient|어시스터|카드첩|Etc|NO|720001",
+    "Ancient_Etc|Ancient|어시스터|기타|Etc|NO|725001",
+    "Relic|EquipGroup|장비|성물|Equip|NO|730001",
+    "Gem_Relic_Cyan|Gem|젬|시안 젬|Gem|NO|735001",
+    "Gem_Relic_Magenta|Gem|젬|마젠타 젬|Gem|NO|740001",
+    "Gem_Relic_Black|Gem|젬|블랙 젬|Gem|NO|745001",
+    "Weapon_Arcane|EquipGroup|장비|비전|Equip|NO|750001",
+    "Gem_High_Color|Gem|젬|에테르 젬|Gem|NO|755001",
+    "Accessory_Earring|EquipGroup|장비|귀걸이|Equip|NO|760001",
+    "Pharmacy_Material|Pharmacy|비약 연성술|재료|Pharmacy|NO|765001",
+    "Pharmacy_Additive|Pharmacy|비약 연성술|첨가물|Pharmacy|NO|770001",
+    "Pharmacy_PharmacyRecipe|Pharmacy|비약 연성술|조제법|Pharmacy|NO|775001",
+    "Armor_Belt|EquipGroup|장비|방어구|Equip|Armor|780001",
+    "OPTMisc_GoddessIcorWeapon|Material|재료|아이커|Etc|Icor|785001",
+    "OPTMisc_GoddessIcorArmor|Material|재료|아이커|Etc|Icor|790001",
+    "Armor_Shoulder|EquipGroup|장비|방어구|Equip|Armor|795001",
+    "Accessory_Core|EquipGroup|장비|코어|Equip|NO|800001",
+    "Archeology_ArcRelic|Archeology|고고학|유물|Etc|NO|805001",
+    "Archeology_ArcManagement|Archeology|고고학|유물 관리|Etc|NO|810001",
+    "Archeology_ArcPortal|Archeology|고고학|탐사·포탈|Etc|NO|815001",
+    "Archeology_ArcMaterial|Archeology|고고학|발굴 재료|Etc|NO|820001",
+}
+g.old_inv = g.old_inv or {}
+
+-- 표 전체(옛 표시 순서, 마지막 줄 = "기타 (분류 없음)"). 줄 = {ClassID, BaseID, ClassName, TreeGroup, TreeGroupCaption,
+-- TreeSSetTitle, InvenTabName, MergedTreeTitle, slotset(= "sset_…"), unknown(마지막 줄만 true)}
+function g.old_inv_rows()
+    local st = g.old_inv
+    if st.rows then
+        return st.rows
+    end
+    local rows, by_name = {}, {}
+    for i, line in ipairs(nexus_old_inv_src) do
+        local name, group, caption, title, tab, merged, base_id = string.match(line,
+            "^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
+        if name then
+            local row = {
+                ClassID = i,
+                BaseID = tonumber(base_id) or 0,
+                ClassName = name,
+                TreeGroup = group,
+                TreeGroupCaption = caption,
+                TreeSSetTitle = title,
+                InvenTabName = tab,
+                MergedTreeTitle = merged,
+                slotset = "sset_" .. (merged ~= "NO" and merged or name)
+            }
+            rows[#rows + 1] = row
+            by_name[name] = row
+        end
+    end
+    local material = by_name["Misc_Etc"]
+    local unknown = {
+        ClassID = #rows + 1,
+        BaseID = 0,
+        ClassName = "Nexus_Unsorted",
+        TreeGroup = "Material",
+        TreeGroupCaption = material and material.TreeGroupCaption or "Material",
+        TreeSSetTitle = "기타 (분류 없음)",
+        InvenTabName = "Etc",
+        MergedTreeTitle = "NO",
+        slotset = "sset_Nexus_Unsorted",
+        unknown = true
+    }
+    rows[#rows + 1] = unknown
+    st.rows, st.by_name, st.unknown = rows, by_name, unknown
+    return rows
+end
+
+-- 아이템의 분류 이름(Weapon_Sword · Consume_Cube · Misc_Special …). 분류가 없으면 nil
+function g.item_category(item_cls)
+    if item_cls == nil then
+        return nil
+    end
+    if type(_G["INV_ITEM_CATEGORY"]) == "function" then
+        local ok, category = pcall(INV_ITEM_CATEGORY, item_cls)
+        if ok then
+            return category
+        end
+    end
+    -- 옛 클라(그 함수가 없다): 같은 규칙의 줄임 — 장비 · 소비 · 기타는 MarketCategory, 나머지는 GroupName / ItemType
+    local market = TryGetProp(item_cls, "MarketCategory", "None")
+    if market ~= "None" then
+        return market
+    end
+    local item_type = TryGetProp(item_cls, "ItemType", "None")
+    local group_name = TryGetProp(item_cls, "GroupName", "None")
+    if item_type == "Quest" then
+        return "Quest"
+    elseif group_name == "Gem" or group_name == "Card" then
+        return group_name
+    elseif item_type == "Unused" then
+        return "Unused"
+    elseif item_type == "Recipe" then
+        return "Recipe"
+    end
+    return nil
+end
+
+-- 🔑 공용: 아이템(IES 객체) → 옛 분류 줄. **nil 을 돌려주지 않는다**(모르면 "기타 (분류 없음)" 줄, row.unknown == true).
+--   돌려주는 값: row, category
+--     row      = g.old_inv_rows() 의 한 줄(읽기 전용으로 쓴다): row.InvenTabName(옛 탭) · row.TreeGroup · row.TreeGroupCaption ·
+--                row.TreeSSetTitle · row.ClassName · row.MergedTreeTitle · row.slotset · row.ClassID(표시 순서) · row.unknown
+--     category = 분류 이름 문자열(없으면 nil)
+-- item (IES object) -> the old inventory category row; never nil
+function g.item_old_category(item_cls)
+    g.old_inv_rows()
+    local st = g.old_inv
+    local category = g.item_category(item_cls)
+    local row = category and st.by_name[category] or nil
+    if row then
+        return row, category
+    end
+    -- 표에 없는 분류: 세션 끝까지 모아 두었다가 요약 한 줄로 남긴다(g.old_inv_report)
+    st.miss = st.miss or {}
+    st.miss_n = st.miss_n or 0
+    local key = tostring(category or TryGetProp(item_cls, "ClassName", "?"))
+    if st.miss[key] == nil then
+        st.miss[key] = true
+        st.miss_n = st.miss_n + 1
+        if st.miss_n <= 5 then
+            st.miss_sample = (st.miss_sample and (st.miss_sample .. ", ") or "") .. key
+        end
+    end
+    return st.unknown, category
+end
+
+-- 분류를 못 찾은 것이 있으면 debug_log.txt 에 요약 한 줄. 세션(게임 실행)마다 한 번만 남긴다
+function g.old_inv_report(where)
+    local st = g.old_inv
+    if st.reported or not st.miss_n or st.miss_n == 0 then
+        return
+    end
+    st.reported = true
+    g.log_to_file(string.format("[patch] old category (%s): 표에 없는 분류 %d종 -> '기타 (분류 없음)' 로 표시 (예: %s)", tostring(where),
+        st.miss_n, tostring(st.miss_sample)))
+end
+
 g._nexus_addons = {{
     key = "aethergem_manager",
     data = {
@@ -582,6 +1142,10 @@ g._nexus_addons = {{
     key = "continue_reinforce",
     data = {
         use = 0,
+        -- v1.3.0: 새 재련 창(v2)의 "성공후 계속" · 목표 단계에서 멈춤(기본 꺼짐 · 20) / keep going + target stop
+        keep_going = 0,
+        target_use = 0,
+        target_lv = 20,
         name = "Continue Reinforce",
         frame_use = false,
         config_func = "",
@@ -999,9 +1563,9 @@ g._nexus_addons_trans = {
         kr = "{ol}마켓에서의 거래 내역 표시"
     },
     ["monster_card_changer"] = {
-        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入",
-        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out",
-        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입"
+        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入{nl}{#FFCC00}※ゲームUI改編パッチ(カードプリセットがF1へ移動)の後は停止中",
+        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out{nl}{#FFCC00}* Paused after the game UI update (card presets moved into F1)",
+        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입{nl}{#FFCC00}※게임 UI 개편 패치(카드 프리셋이 F1 로 이동) 뒤로는 쉬는 중"
     },
     ["my_buffs_control"] = {
         ja = "{ol}バフ欄を移動可能にして、選択したバフを非表示にします{nl}街では動作しません",
@@ -1059,9 +1623,9 @@ g._nexus_addons_trans = {
         kr = "{ol}ebisuke님 제작{nl}벨니스 랭킹을 숨깁니다{nl}TAB 키를 누르면 랭킹 표시"
     },
     ["status_point_check"] = {
-        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示",
-        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points",
-        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시"
+        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示{nl}{#FFCC00}※ゲームUI改編パッチ(ステータス画面の作り直し)の後はボタンが出ません",
+        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points{nl}{#FFCC00}* No button after the game UI update (the status window was rebuilt)",
+        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시{nl}{#FFCC00}※게임 UI 개편 패치(스탯 창 재설계) 뒤로는 버튼이 나오지 않음"
     },
     ["another_warehouse"] = {
         ja = "{ol}ebisukeさん作成{nl}チーム倉庫改造アドオンの保守改造版",
@@ -6279,6 +6843,8 @@ function Cc_helper_take_item_set(n)
     end
     if out_btn then
         Cc_helper_take_item(nil, out_btn, nil, 0)
+    else
+        Cc_helper_log("take set " .. tostring(n) .. ": no cch_out_btn on the warehouse or the inventory (" .. Cc_helper_frames_tag() .. ") -> nothing done")
     end
 end
 
@@ -6299,6 +6865,8 @@ function Cc_helper_setting_deposit()
     local in_btn = GET_CHILD(accountwarehouse, "cch_in_btn")
     if in_btn then
         Cc_helper_putitem(nil, in_btn, nil, 0)
+    else
+        Cc_helper_log("setting deposit: warehouse is open but cch_in_btn is missing -> nothing done")
     end
 end
 
@@ -6312,11 +6880,63 @@ function Cc_helper_setting_equip()
     local out_btn = GET_CHILD(accountwarehouse, "cch_out_btn")
     if out_btn then
         Cc_helper_take_item(nil, out_btn, nil, 0)
+    else
+        Cc_helper_log("setting equip: warehouse is open but cch_out_btn is missing -> nothing done")
     end
+end
+
+-- CCH 단계 로그(debug_log.txt 의 [cch] 줄). 진행 중에 멈춘 자리를 알 수 있게 단계마다 한 줄 — 반복 틱은 상태가 바뀔 때만
+-- step log of CCH runs ([cch] lines in debug_log.txt); repeated ticks only when the state changes
+function Cc_helper_log(msg)
+    g.cch_log_n = (g.cch_log_n or 0) + 1
+    if g.cch_log_n > 300 then
+        return -- 세션(게임 실행)마다 300줄까지 / capped per session
+    end
+    g.log_to_file("[cch] " .. tostring(msg) .. (g.cch_log_n == 300 and " (log muted for this session)" or ""))
+end
+
+function Cc_helper_log_once(key, msg)
+    g.cch_log_last = g.cch_log_last or {}
+    if g.cch_log_last[key] == msg then
+        return
+    end
+    g.cch_log_last[key] = msg
+    Cc_helper_log(msg)
+end
+
+function Cc_helper_btn_tag(btn)
+    if not btn then
+        return "btn=nil"
+    end
+    local top = btn:GetTopParentFrame()
+    return tostring(btn:GetName()) .. "@" .. tostring(top and top:GetName())
+end
+
+function Cc_helper_frames_tag()
+    local function vis(name)
+        local f = ui.GetFrame(name)
+        return f and f:IsVisible() or -1
+    end
+    return string.format("wh=%d inv=%d f1=%d card=%d", vis("accountwarehouse"), vis("inventory"), vis("status"),
+        vis("monstercardslot"))
+end
+
+-- 2026-12-15 UI 패치: 새 클라의 MONSTERCARDSLOT_FRAME_OPEN() 은 **F1 창(status)을 연다**(카드첩이 F1 안으로 들어갔다).
+--   status 와 팀 창고는 둘 다 왼쪽 pip 창이라 F1 이 열리면 팀 창고가 닫히고, 닫기 훅이 cch 버튼(진행 타이머가 걸린 곳)을 지워
+--   넣기 · 꺼내기가 아무 기록 없이 끝났다. 카드 빼기 · 끼우기는 서버 요청이라 창이 필요 없다 → 새 클라에서는 열지 않는다
+-- the new client opens F1 here, which closes the team warehouse and kills the run; card requests do not need the window
+function Cc_helper_card_frame_open(where)
+    if type(_G["MONSTERCARDSLOT_F1_SET_MODE"]) == "function" then
+        Cc_helper_log_once("card_open", tostring(where) .. ": card frame open skipped (new client: it would open F1 and close the warehouse)")
+        return
+    end
+    MONSTERCARDSLOT_FRAME_OPEN()
 end
 
 function cc_helper_on_init()
     Cc_helper_ensure_settings_loaded()
+    g.cch_run = nil
+    g.cch_log_last = nil
     g.setup_hook_and_event(g.addon, "INVENTORY_OPEN", "Cc_helper_INVENTORY_OPEN", true)
     g.setup_hook_and_event(g.addon, "ACCOUNTWAREHOUSE_CLOSE", "Cc_helper_ACCOUNTWAREHOUSE_CLOSE", true)
     g.setup_hook_and_event(g.addon, "INVENTORY_CLOSE", "Cc_helper_INVENTORY_CLOSE", true)
@@ -6331,6 +6951,12 @@ function cc_helper_on_init()
 end
 
 function Cc_helper_ACCOUNTWAREHOUSE_CLOSE(my_frame, my_msg)
+    -- 진행 중에 창고가 닫히면 버튼과 함께 진행 타이머가 사라진다 → 어디서 끊겼는지 남긴다
+    if g.cch_run then
+        Cc_helper_log(string.format("warehouse CLOSED while %s step %s was running -> buttons removed, run ends here (%s)",
+            tostring(g.cch_run.mode), tostring(g.cch_run.step), Cc_helper_frames_tag()))
+        g.cch_run = nil
+    end
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     accountwarehouse:RemoveChild("cch_in_btn")
     accountwarehouse:RemoveChild("cch_out_btn")
@@ -6339,6 +6965,7 @@ function Cc_helper_ACCOUNTWAREHOUSE_CLOSE(my_frame, my_msg)
     inventory:RemoveChild("cch_in_btn") -- "setting"
     inventory:RemoveChild("cch_out_btn")
     inventory:RemoveChild("cch_setting")
+    g.inv_title_layout_later() -- 제목 줄의 남은 버튼을 다시 채운다
     local cch_setting = ui.GetFrame(addon_name_lower .. "cch_setting")
     if cch_setting then
         Cc_helper_setting_frame_close(cch_setting)
@@ -6388,33 +7015,69 @@ end
 
 function Cc_helper_accountwarehouse_btn_init()
     local accountwarehouse = ui.GetFrame("accountwarehouse")
-    local in_btn = accountwarehouse:CreateOrGetControl("button", "cch_in_btn", 565, 120, 30, 30)
+    -- 자리. 옛 창: (530 · 565 · 595, 120) 30x30.
+    -- 새 창(rev 417421~): 그 자리에 [기본 창고 확장] 버튼(extend, gbox 안 오른쪽 위 130x30 = 창 좌표 516~646, 102~132)이 생겨
+    --   아래 절반이 겹쳤다(yomae_menu 인게임 제보 2026-12-15). → **확장 버튼 바로 아래**에 오른쪽 끝을 맞춰 한 줄로 놓는다.
+    --   그 아래 줄(AWH 의 AW CLOSE · 별 · TAKE SET · 개수 = 창 y 161~)까지 29px 뿐이라 26x26 으로 줄인다: y 133~159.
+    --   왼쪽의 AWH 검색칸은 x 434 에서 끝나 닿지 않는다. 확장 버튼을 못 찾으면 같은 값의 고정 좌표를 쓴다
+    local size, chk_x, in_x, out_x, btn_y = 30, 530, 565, 595, 120
+    if g.inv_is_fixed() then
+        size = 26
+        local right, bottom = 646, 132
+        -- 🔴 첫 판은 `부모:GetX/GetY + 버튼:GetX/GetY` 로 셌는데 인게임에서 y 32 가 나왔다(부모 쪽 값이 0 — 로그
+        --    "buttons on the team warehouse: … y 32") → 버튼이 제목 줄로 올라갔다. **화면 좌표의 차**로 다시 센다.
+        --    값이 말이 안 되면(창이 숨겨져 있을 때 등) xml 의 값(646, 132)을 그대로 쓴다
+        local extend = GET_CHILD_RECURSIVELY(accountwarehouse, "extend")
+        local how = "xml default"
+        if extend and extend:GetWidth() > 0 then
+            local ok_pos, ex, ey = pcall(function()
+                return extend:GetGlobalX() - accountwarehouse:GetGlobalX(), extend:GetGlobalY() - accountwarehouse:GetGlobalY()
+            end)
+            if ok_pos and tonumber(ex) and tonumber(ey) and ex > 300 and ex < 600 and ey > 60 and ey < 300 then
+                right = ex + extend:GetWidth()
+                bottom = ey + extend:GetHeight()
+                how = "extend global"
+            else
+                how = "xml default (extend pos " .. tostring(ex) .. "," .. tostring(ey) .. " rejected)"
+            end
+        end
+        g.cch_btn_how = how
+        btn_y = bottom + 1
+        out_x = right - 8 - size
+        in_x = out_x - size - 6
+        chk_x = in_x - size - 6
+    end
+    local in_btn = accountwarehouse:CreateOrGetControl("button", "cch_in_btn", in_x, btn_y, size, size)
     AUTO_CAST(in_btn)
+    in_btn:Resize(size, size)
+    in_btn:SetPos(in_x, btn_y)
     in_btn:SetText("{img in_arrow 20 20}")
     in_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_putitem")
     in_btn:SetSkinName("test_pvp_btn")
-    in_btn:SetTextTooltip(g.lang == "Japanese" and "{ol}[CCH]{nl}装備を外して倉庫へ搬入します" or
-                              "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse")
+    in_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}장비를 벗어 창고에 넣습니다", "{ol}[CCH]{nl}装備を外して倉庫へ搬入します", "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse"))
     in_btn:ShowWindow(1)
-    local out_btn = accountwarehouse:CreateOrGetControl("button", "cch_out_btn", 595, 120, 30, 30)
+    local out_btn = accountwarehouse:CreateOrGetControl("button", "cch_out_btn", out_x, btn_y, size, size)
     AUTO_CAST(out_btn)
+    out_btn:Resize(size, size)
+    out_btn:SetPos(out_x, btn_y)
     out_btn:SetText("{@st66b}{img chul_arrow 20 20}")
     out_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_take_item")
     out_btn:SetEventScript(ui.RBUTTONUP, "Cc_helper_take_item_context")
     out_btn:SetSkinName("test_pvp_btn")
-    out_btn:SetTextTooltip(g.lang == "Japanese" and
-                               "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択" or
-                               "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set")
+    out_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}창고에서 꺼내 장착합니다{nl}좌클릭: 지금 세트 / 우클릭: 세트 선택", "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択", "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set"))
     out_btn:ShowWindow(1)
-    local auto_close = accountwarehouse:CreateOrGetControl("checkbox", "cch_auto_close", 540, 120, 30, 30)
+    -- 540 이면 565 에서 시작하는 반입 버튼과 5px 겹친다(검사기 uipad) → 5px 간격을 둔다
+    local auto_close = accountwarehouse:CreateOrGetControl("checkbox", "cch_auto_close", chk_x, btn_y, size, size)
     AUTO_CAST(auto_close)
+    auto_close:Resize(size, size)
+    auto_close:SetPos(chk_x, btn_y)
     auto_close:ShowWindow(1)
-    auto_close:SetTextTooltip(g.lang == "Japanese" and
-                                  "{ol}[CCH]{nl}動作終了後倉庫とインベントリーを閉じます" or
-                                  "{ol}[CCH]{nl}Closes storage and inventory after the operation is complete")
+    auto_close:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}작업이 끝나면 창고와 인벤토리를 닫습니다", "{ol}[CCH]{nl}動作終了後倉庫とインベントリーを閉じます", "{ol}[CCH]{nl}Closes storage and inventory after the operation is complete"))
     auto_close:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     auto_close:SetCheck(g.cc_helper_settings.etc.wh_close)
     auto_close:ShowWindow(1)
+    Cc_helper_log_once("btn_wh", string.format("buttons on the team warehouse: check %d / in %d / out %d, y %d, size %d (wh visible=%d, %s)", chk_x, in_x,
+        out_x, btn_y, size, accountwarehouse:IsVisible(), tostring(g.cch_btn_how)))
 end
 
 function Cc_helper_inventory_btn_init()
@@ -6428,7 +7091,11 @@ function Cc_helper_inventory_btn_init()
             end
         end
     end
-    local setting = inventory:CreateOrGetControl("button", "cch_setting", 205, 345, 30, 30)
+    -- 새 인벤(고정 칸)에서는 제목 줄로 옮긴다 — 옛 자리(y=345)는 아이템 칸 한가운데다 / title bar on the new inventory
+    local cch_x, cch_y = g.inv_btn_xy("cch_setting", 205, 345)
+    local in_x, in_y = g.inv_btn_xy("cch_in_btn", 235, 345)
+    local out_x, out_y = g.inv_btn_xy("cch_out_btn", 265, 345)
+    local setting = inventory:CreateOrGetControl("button", "cch_setting", cch_x, cch_y, 30, 30)
     AUTO_CAST(setting)
     setting:SetSkinName("None")
     setting:SetText("{img config_button_normal 30 30}")
@@ -6449,7 +7116,7 @@ function Cc_helper_inventory_btn_init()
     eco:ShowWindow(1)
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if accountwarehouse:IsVisible() == 1 then
-        local in_btn = inventory:CreateOrGetControl("button", "cch_in_btn", 235, 345, 30, 30)
+        local in_btn = inventory:CreateOrGetControl("button", "cch_in_btn", in_x, in_y, 30, 30)
         AUTO_CAST(in_btn)
         in_btn:SetText("{img in_arrow 20 20}")
         in_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_putitem")
@@ -6457,7 +7124,7 @@ function Cc_helper_inventory_btn_init()
         in_btn:SetTextTooltip(g.lang == "Japanese" and "{ol}[CCH]{nl}装備を外して倉庫へ搬入します" or
                                   "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse")
         in_btn:ShowWindow(1)
-        local out_btn = inventory:CreateOrGetControl("button", "cch_out_btn", 265, 345, 30, 30)
+        local out_btn = inventory:CreateOrGetControl("button", "cch_out_btn", out_x, out_y, 30, 30)
         AUTO_CAST(out_btn)
         out_btn:SetText("{@st66b}{img chul_arrow 20 20}")
         out_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_take_item")
@@ -7048,6 +7715,11 @@ function Cc_helper_inv_rbtn(item_obj, slot, iesid, awh_item)
     local type = item_obj.ClassType
     local gem_type = GET_EQUIP_GEM_TYPE(item_obj)
     local parent_name = slot:GetParent():GetName()
+    -- 2026-12-15 UI 패치: 새 인벤의 칸은 종류 슬롯셋(sset_HairAcc_Acc1…)이 아니라 가방 슬롯셋(invFixedSlotset_n) 안에 있다
+    --   → 헤어 코스튬 1 · 2 · 3 을 가르던 이름을 아이템의 MarketCategory(HairAcc_Acc1…, inven_baseid 의 ClassName 과 같다)로 만든다
+    if not string.find(parent_name, "^sset_") then
+        parent_name = "sset_" .. tostring(TryGetProp(item_obj, "MarketCategory", "None"))
+    end
     local char_belonging = TryGetProp(item_obj, "CharacterBelonging", 0)
     local temp_tbl = {
         ["Seal"] = "seal",
@@ -7155,17 +7827,32 @@ end
 -- putitem
 function Cc_helper_putitem(frame, in_btn, str, step)
     if g.another_warehouse_func == true then
-        ui.SysMsg(g.lang == "Japanese" and "[AWH]が作動中です" or "[AWH]is currently operating")
+        Cc_helper_log("put step " .. tostring(step) .. ": refused, AWH auto function is running (g.another_warehouse_func)")
+        ui.SysMsg(Indun_panel_entry_t("[AWH](창고 개선)가 동작 중입니다", "[AWH]が作動中です", "[AWH]is currently operating"))
         return
     end
+    if not in_btn then
+        Cc_helper_log("put step " .. tostring(step) .. ": no button (cch_in_btn missing) -> nothing done")
+        return
+    end
+    Cc_helper_log(string.format("put step %s (%s, %s)", tostring(step), Cc_helper_btn_tag(in_btn), Cc_helper_frames_tag()))
+    g.cch_run = {
+        mode = "put",
+        step = step
+    }
     if step == 0 then
+        g.cch_log_last = nil
         in_btn:SetUserValue("STEP", 0)
+        in_btn:SetUserValue("TRY", 0)
+        -- 🔴 전에는 카드첩이 **이미 보이면** 여기서 아무것도 안 하고 끝났다(조용한 종료). 이제는 보이든 말든 다음 걸음으로 간다.
+        --    새 클라에서는 카드첩을 열지 않는다(Cc_helper_card_frame_open 의 설명)
+        -- used to end silently when the card book was already open; now it always goes on
         local monstercardslot = ui.GetFrame("monstercardslot")
-        if monstercardslot:IsVisible() == 0 then
-            MONSTERCARDSLOT_FRAME_OPEN()
-            in_btn:RunUpdateScript("Cc_helper_unequip_card_god", 0.1)
-            return
+        if not monstercardslot or monstercardslot:IsVisible() == 0 then
+            Cc_helper_card_frame_open("put step 0")
         end
+        in_btn:RunUpdateScript("Cc_helper_unequip_card_god", 0.1)
+        return
     elseif step == 1 then
         g.cc_helper_unequip_queue = nil
         in_btn:SetUserValue("STEP", step)
@@ -7182,8 +7869,12 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         return
     elseif step == 3 then
         in_btn:SetUserValue("STEP", step)
-        Cc_helper_inv_to_warehouse(in_btn)
-        in_btn:RunUpdateScript("Cc_helper_inv_to_warehouse", 0.2)
+        -- 🔴 바로 부른 것이 이미 끝까지 갔으면(넣을 것 없음 → 4단계로 넘어감) 반복을 또 걸지 않는다.
+        --    예전엔 둘 다 4단계로 가서 넣기의 뒷부분(에테르젬 · MCC · 끝)이 **두 번** 돌았다(yomae_menu 2026-11-09 로그)
+        -- only schedule the repeat when the direct call still has work; otherwise steps 4+ ran twice
+        if Cc_helper_inv_to_warehouse(in_btn) == 1 then
+            in_btn:RunUpdateScript("Cc_helper_inv_to_warehouse", 0.2)
+        end
         return
     elseif step == 4 then
         in_btn:SetUserValue("STEP", 4)
@@ -7194,10 +7885,14 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         return
     elseif step == 6 then
         in_btn:SetUserValue("STEP", 6)
-        if g.cc_helper_settings[g.cid].mcc == 1 then
+        -- 새 클라에서는 MCC 연동을 건너뛴다(MCC 가 쉰다 — Monster_card_changer_parked) / MCC linkage is parked on the new client
+        if g.cc_helper_settings[g.cid].mcc == 1 and not Monster_card_changer_parked() then
             Monster_card_changer_monstercardpreset_open(1)
             in_btn:RunUpdateScript("Cc_helper_mcc_operation", 0.1)
         else
+            if g.cc_helper_settings[g.cid].mcc == 1 then
+                Cc_helper_log("put step 6: MCC linkage skipped (parked on the new client)")
+            end
             Cc_helper_putitem(nil, in_btn, nil, 7)
         end
     elseif step == 7 then
@@ -7217,19 +7912,28 @@ function Cc_helper_unequip_card_god(in_btn)
         local card_info = equipcard.GetCardInfo(slot_index)
         local is_equipped = (card_info and card_info:GetCardID() == save_clsid)
         if is_equipped then
-            local arg_str = string.format("%d 1", slot_index - 1)
-            pc.ReqExecuteTx_NumArgs("SCR_TX_UNEQUIP_CARD_SLOT", arg_str)
-            return 1
-        end
-        if try < 2 then
+            -- 🔴 서버가 빼 주지 않으면 여기서 끝없이 돌았다(조용히). 5초(50틱) 넘으면 포기하고 다음 단계로 간다
+            local wait = in_btn:GetUserIValue("CARD_WAIT") + 1
+            in_btn:SetUserValue("CARD_WAIT", wait)
+            if wait <= 50 then
+                Cc_helper_log_once("put_god", "put: goddess card equipped -> unequip request (slot 13)")
+                local arg_str = string.format("%d 1", slot_index - 1)
+                pc.ReqExecuteTx_NumArgs("SCR_TX_UNEQUIP_CARD_SLOT", arg_str)
+                return 1
+            end
+            Cc_helper_log("put: goddess card still equipped after 5s -> give up on it, go on")
+        elseif try < 2 then
             local inv_item = session.GetInvItemByGuid(save_iesid)
             if inv_item == nil then
                 in_btn:SetUserValue("TRY", try + 1)
                 return 1
             end
         end
+    else
+        Cc_helper_log_once("put_god", "put: no goddess card registered -> skip")
     end
     in_btn:SetUserValue("TRY", 0)
+    in_btn:SetUserValue("CARD_WAIT", 0)
     in_btn:StopUpdateScript("Cc_helper_unequip_card_god")
     Cc_helper_putitem(nil, in_btn, nil, 1)
 end
@@ -7237,10 +7941,13 @@ end
 function Cc_helper_in_btn_start(in_btn)
     local inventory = ui.GetFrame("inventory")
     if true == BEING_TRADING_STATE() then
+        Cc_helper_log("put step 1: STOP, trading state (BEING_TRADING_STATE)")
+        g.cch_run = nil
         return 0
     end
     local is_empty_slot = false
-    if session.GetInvItemList():Count() < MAX_INV_COUNT then
+    local inv_free, inv_count = g.inv_free_count()
+    if inv_free > 0 then
         is_empty_slot = true
     end
     if is_empty_slot == true then
@@ -7248,6 +7955,8 @@ function Cc_helper_in_btn_start(in_btn)
         in_btn:RunUpdateScript("Cc_helper_unequip", 0.1)
         return 0
     else
+        Cc_helper_log(string.format("put step 1: STOP, inventory full (items %d, free %d)", inv_count, inv_free))
+        g.cch_run = nil
         ui.SysMsg(ScpArgMsg("Auto_inBenToLie_Bin_SeulLosi_PilyoHapNiDa."))
         return 0
     end
@@ -7255,28 +7964,46 @@ end
 
 function Cc_helper_unequip(in_btn)
     local inventory = ui.GetFrame("inventory")
-    local eqp_tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-    eqp_tab:SelectTab(1)
+    g.inv_select_tab(1)
     if not g.cc_helper_unequip_queue then
         g.cc_helper_unequip_queue = {}
         local equip_tbl = {0, 20, 1, 25, 27, 29, 35}
         local temp_tbl = {"hair1", "hair2", "hair3", "seal", "ark", "relic", "core"}
+        -- 칸 번호를 이름으로 다시 구한다(클라가 쓰는 방식: item.GetEquipSpotNum). 위 숫자는 그 함수가 없을 때만 쓴다.
+        -- 꺼내기(Cc_helper_equips)가 끼우는 칸 이름과 같은 짝이다
+        local spot_names = {"HAT", "HAT_T", "HAT_L", "SEAL", "ARK", "RELIC", "CORE"}
         local equip_item_list = session.GetEquipItemList()
+        local diag = {}
         for i, equip_index in ipairs(equip_tbl) do
-            local equip_item = equip_item_list:GetEquipItemByIndex(equip_index)
-            if equip_item then
-                local iesid = equip_item:GetIESID()
-                local key = temp_tbl[i]
-                local setting_data = g.cc_helper_settings[g.cid].items[key]
-                if iesid ~= "0" and setting_data and setting_data.iesid == iesid then
-                    table.insert(g.cc_helper_unequip_queue, {
-                        slot_index = equip_index,
-                        iesid = iesid,
-                        req_time = 0
-                    })
-                end
+            local ok_spot, spot_num = pcall(item.GetEquipSpotNum, spot_names[i])
+            if ok_spot and tonumber(spot_num) and tonumber(spot_num) >= 0 then
+                equip_index = tonumber(spot_num)
             end
+            local key = temp_tbl[i]
+            local setting_data = g.cc_helper_settings[g.cid].items[key]
+            local saved = setting_data and tostring(setting_data.iesid or "") or ""
+            local equip_item = equip_item_list:GetEquipItemByIndex(equip_index)
+            local iesid = equip_item and equip_item:GetIESID() or "0"
+            local state
+            if saved == "" or saved == "0" then
+                state = "not registered"
+            elseif iesid == "0" then
+                state = "registered, nothing equipped there"
+            elseif saved == iesid then
+                state = "QUEUED"
+                table.insert(g.cc_helper_unequip_queue, {
+                    slot_index = equip_index,
+                    iesid = iesid,
+                    req_time = 0
+                })
+            else
+                state = "registered, but another item is equipped"
+            end
+            diag[#diag + 1] = string.format("%s(%s#%d)=%s", key, spot_names[i], equip_index, state)
         end
+        -- 무엇이 대상이고 무엇이 아닌지 한 줄로(주인 "장비는 못 벗고" — 등록이 안 된 칸은 넣기가 건드리지 않는다)
+        Cc_helper_log("put: slots " .. table.concat(diag, " / "))
+        Cc_helper_log(string.format("put: unequip queue = %d (registered items that are equipped now)", #g.cc_helper_unequip_queue))
         if #g.cc_helper_unequip_queue == 0 then
             g.cc_helper_unequip_queue = nil
             in_btn:StopUpdateScript("Cc_helper_unequip")
@@ -7301,12 +8028,14 @@ function Cc_helper_unequip(in_btn)
     if equip_item then
         local now = imcTime.GetAppTime()
         if target.req_time == 0 or (now - target.req_time > 3.0) then
+            Cc_helper_log(string.format("put: item.UnEquip(%s)%s", tostring(target.slot_index), target.req_time == 0 and "" or " (retry after 3s)"))
             item.UnEquip(target.slot_index)
             target.req_time = now
         end
         return 1 -- 待機
     else
         if target.req_time > 0 and (imcTime.GetAppTime() - target.req_time > 5.0) then
+            Cc_helper_log("put: unequip timeout / item missing, spot " .. tostring(target.slot_index))
             ui.SysMsg("{#FF0000}Unequip timeout or item missing.")
             table.remove(g.cc_helper_unequip_queue, 1)
         end
@@ -7325,11 +8054,16 @@ function Cc_helper_unequip_card_leg(in_btn)
         local card_info = equipcard.GetCardInfo(slot_index)
         local is_equipped = (card_info and card_info:GetCardID() == save_clsid)
         if is_equipped then
-            local arg_str = string.format("%d 1", slot_index - 1)
-            pc.ReqExecuteTx_NumArgs("SCR_TX_UNEQUIP_CARD_SLOT", arg_str)
-            return 1
-        end
-        if try < 2 then
+            local wait = in_btn:GetUserIValue("CARD_WAIT") + 1
+            in_btn:SetUserValue("CARD_WAIT", wait)
+            if wait <= 50 then
+                Cc_helper_log_once("put_leg", "put: legend card equipped -> unequip request (slot 12)")
+                local arg_str = string.format("%d 1", slot_index - 1)
+                pc.ReqExecuteTx_NumArgs("SCR_TX_UNEQUIP_CARD_SLOT", arg_str)
+                return 1
+            end
+            Cc_helper_log("put: legend card still equipped after 5s -> give up on it, go on")
+        elseif try < 2 then
             local inv_item = session.GetInvItemByGuid(save_iesid)
             if inv_item == nil then
                 in_btn:SetUserValue("TRY", try + 1)
@@ -7339,6 +8073,7 @@ function Cc_helper_unequip_card_leg(in_btn)
     end
     in_btn:StopUpdateScript("Cc_helper_unequip_card_leg")
     in_btn:SetUserValue("TRY", 0)
+    in_btn:SetUserValue("CARD_WAIT", 0)
     Cc_helper_putitem(nil, in_btn, nil, 3)
     return 0
 end
@@ -7376,40 +8111,22 @@ function Cc_helper_inv_to_warehouse(in_btn)
     if accountwarehouse:IsVisible() == 1 then
         local handle = accountwarehouse:GetUserIValue("HANDLE")
         local inventory = ui.GetFrame("inventory")
-        local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
         for i, data in ipairs(temp_tbl) do
             local key = data.key
             local value = data.value
             local iesid = g.cc_helper_settings[g.cid].items[key].iesid
             local inv_item = session.GetInvItemByGuid(iesid)
             if inv_item then
-                if i <= 5 then
-                    inventype_Tab:SelectTab(1)
-                    local inventree_Equip = GET_CHILD_RECURSIVELY(inventory, "inventree_Equip")
-                    local child_count = inventree_Equip:GetChildCount()
-                    for j = 0, child_count - 1 do
-                        local child = inventree_Equip:GetChildByIndex(j)
-                        local child_name = child:GetName()
-                        if child_name == value then
-                            local child_y = child:GetY()
-                            local treeGbox_Equip = GET_CHILD_RECURSIVELY(inventory, "treeGbox_Equip")
-                            treeGbox_Equip:SetScrollPos(tonumber(child_y))
-                            break
-                        end
-                    end
-                else
-                    inventype_Tab:SelectTab(4)
-                    local inventree_Card = GET_CHILD_RECURSIVELY(inventory, "inventree_Card")
-                    local child_count = inventree_Card:GetChildCount()
-                    for j = 0, child_count - 1 do
-                        local child = inventree_Card:GetChildByIndex(j)
-                        local child_name = child:GetName()
-                        if child_name == value then
-                            local child_y = child:GetY()
-                            local treeGbox_Card = GET_CHILD_RECURSIVELY(inventory, "treeGbox_Card")
-                            treeGbox_Card:SetScrollPos(tonumber(child_y))
-                            break
-                        end
+                -- 옛 트리 인벤에서만: 넣는 아이템이 보이게 종류 탭 · 스크롤을 맞춘다(보여 주기용).
+                -- 새 고정 칸 인벤에는 종류 트리가 없다(inventree_* · treeGbox_* 삭제) → 건너뛴다
+                if not g.inv_is_fixed() then
+                    local tree_key = i <= 5 and "Equip" or "Card"
+                    g.inv_select_tab(i <= 5 and 1 or 4)
+                    local inventree = GET_CHILD_RECURSIVELY(inventory, "inventree_" .. tree_key)
+                    local tree_gbox = GET_CHILD_RECURSIVELY(inventory, "treeGbox_" .. tree_key)
+                    local child = inventree and GET_CHILD(inventree, value)
+                    if child and tree_gbox then
+                        tree_gbox:SetScrollPos(tonumber(child:GetY()))
                     end
                 end
                 if Cc_helper_checkvalid(inv_item) then
@@ -7420,9 +8137,12 @@ function Cc_helper_inv_to_warehouse(in_btn)
                                     item_name .. "{#FFFF00}]×" .. "{#EE82EE}1" or "Item to warehousing" .. "：[" ..
                                     "{#EE82EE}" .. item_name .. "{#FFFF00}]×" .. "{#EE82EE}1"
                     CHAT_SYSTEM(log)
+                    Cc_helper_log(string.format("put: PutItemToWarehouse %s (%s) goal=%s", tostring(key), tostring(iesid), tostring(goal_index)))
                     item.PutItemToWarehouse(IT_ACCOUNT_WAREHOUSE, iesid, 1, handle, goal_index)
                     imcSound.PlaySoundEvent("sys_jam_slot_equip")
                     return 1
+                else
+                    Cc_helper_log_once("put_invalid_" .. tostring(key), "put: " .. tostring(key) .. " is in the inventory but not storable (Cc_helper_checkvalid: warehouse full / locked / untradable) -> left in inventory")
                 end
             end
         end
@@ -7430,6 +8150,8 @@ function Cc_helper_inv_to_warehouse(in_btn)
         Cc_helper_putitem(nil, in_btn, nil, 4)
         return 0
     end
+    Cc_helper_log("put step 3: STOP, team warehouse is not visible (" .. Cc_helper_frames_tag() .. ")")
+    g.cch_run = nil
     in_btn:StopUpdateScript("Cc_helper_inv_to_warehouse")
     return 0
 end
@@ -7445,8 +8167,8 @@ function Cc_helper_in_btn_aethergem_mgr(in_btn)
         local has_target_gem = false
         g.cc_helper_guids = {}
         for _, slot_name in ipairs(equip_slots) do
-            local equip_slot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-            local icon = equip_slot:GetIcon()
+            local equip_slot = g.equip_slot(slot_name)
+            local icon = equip_slot and equip_slot:GetIcon()
             if icon then
                 local icon_info = icon:GetInfo()
                 local iesid = icon_info:GetIESID()
@@ -7467,6 +8189,7 @@ function Cc_helper_in_btn_aethergem_mgr(in_btn)
                 end
             end
         end
+        Cc_helper_log(string.format("put step 4: aethergem weapons=%d target_gem=%s", eq_count, tostring(has_target_gem)))
         if has_target_gem then
             if eq_count == 4 then
                 Cc_helper_msgbox_frame(in_btn)
@@ -7501,7 +8224,12 @@ end
 
 function Cc_helper_start_agm_reserve(frame_name, no_scp)
     local top_frame = ui.GetFrame(frame_name)
-    local in_btn = GET_CHILD_RECURSIVELY(top_frame, "cch_in_btn")
+    local in_btn = top_frame and GET_CHILD_RECURSIVELY(top_frame, "cch_in_btn")
+    if not in_btn then
+        Cc_helper_log("put: aethergem answer came but cch_in_btn is gone (" .. tostring(frame_name) .. ") -> run ends")
+        g.cch_run = nil
+        return
+    end
     if not no_scp then
         Cc_helper_start_agm(in_btn)
     else
@@ -7511,30 +8239,45 @@ end
 
 function Cc_helper_start_agm(btn)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager") -- layerlevel="92"
-    if goddess_equip_manager:IsVisible() == 0 then
+    if not goddess_equip_manager or not btn then
+        Cc_helper_log("aethergem: STOP, goddess_equip_manager frame or button missing")
+        g.cch_run = nil
+        return
+    end
+    -- 🔴 전에는 장비 관리 창이 **이미 떠 있으면** 아무것도 안 하고 끝났다(조용한 종료). 이제는 소켓 탭으로 맞추고 그대로 진행한다
+    local was_open = goddess_equip_manager:IsVisible() == 1
+    if not was_open then
         help.RequestAddHelp("TUTO_GODDESSEQUIP_1")
         goddess_equip_manager:ShowWindow(1)
-        goddess_equip_manager:SetLayerLevel(100)
-        local main_tab = GET_CHILD_RECURSIVELY(goddess_equip_manager, "main_tab")
-        main_tab:SelectTab(2)
+    end
+    goddess_equip_manager:SetLayerLevel(100)
+    local main_tab = GET_CHILD_RECURSIVELY(goddess_equip_manager, "main_tab")
+    main_tab:SelectTab(2)
+    if was_open then
+        CLEAR_GODDESS_EQUIP_MANAGER(goddess_equip_manager)
+        TOGGLE_GODDESS_EQUIP_MANAGER_TAB(goddess_equip_manager, 2)
+    else
         GODDESS_MGR_SOCKET_OPEN(goddess_equip_manager)
         GODDESS_EQUIP_UI_TUTORIAL_CHECK(goddess_equip_manager)
-        if btn:GetName() == "cch_in_btn" then
-            btn:SetUserValue("AG_STEP", 1)
-            btn:RunUpdateScript("Cc_helper_in_btn_agm", 0.1)
-        else
-            btn:SetUserValue("AG_STEP", 1)
-            btn:RunUpdateScript("Cc_helper_out_btn_agm", 0.1)
-        end
+    end
+    Cc_helper_log(string.format("aethergem: start (%s, manager was_open=%s, %s)", Cc_helper_btn_tag(btn), tostring(was_open), Cc_helper_frames_tag()))
+    btn:SetUserValue("AG_STEP", 1)
+    if btn:GetName() == "cch_in_btn" then
+        btn:RunUpdateScript("Cc_helper_in_btn_agm", 0.1)
+    else
+        btn:RunUpdateScript("Cc_helper_out_btn_agm", 0.1)
     end
 end
 
 function Cc_helper_in_btn_agm(in_btn)
     local inventory = ui.GetFrame("inventory")
     if inventory:IsVisible() == 0 then
+        Cc_helper_log("put aethergem: STOP, inventory is not visible (" .. Cc_helper_frames_tag() .. ")")
+        g.cch_run = nil
         in_btn:StopUpdateScript("Cc_helper_in_btn_agm")
         return 0
     end
+    Cc_helper_log_once("put_agm", "put aethergem: AG_STEP " .. tostring(in_btn:GetUserIValue("AG_STEP")))
     local ag_step = in_btn:GetUserIValue("AG_STEP")
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     local spot_nums = {8, 9, 30}
@@ -7586,12 +8329,13 @@ function Cc_helper_gem_inv_to_warehouse(in_btn)
     local inventory = ui.GetFrame("inventory")
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if inventory:IsVisible() == 0 or accountwarehouse:IsVisible() == 0 then
+        Cc_helper_log("put step 5: STOP, inventory or team warehouse is not visible (" .. Cc_helper_frames_tag() .. ")")
+        g.cch_run = nil
         in_btn:StopUpdateScript("Cc_helper_gem_inv_to_warehouse")
         return 0
     end
     if not g.cc_helper_gem_queue then
-        local gem_tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-        gem_tab:SelectTab(6)
+        g.inv_select_tab(6)
         local required_counts = {}
         for i = 1, 4 do
             local item_data = g.cc_helper_settings[g.cid].items["gem" .. i]
@@ -7681,10 +8425,22 @@ end
 -- takeitem
 function Cc_helper_take_item(frame, out_btn, str, step)
     if g.another_warehouse_func == true then
+        Cc_helper_log("take step " .. tostring(step) .. ": refused, AWH auto function is running (g.another_warehouse_func)")
         ui.SysMsg(g.lang == "Japanese" and "[AWH]が作動中です" or "[AWH] is currently operating")
         return
     end
+    if not out_btn then
+        Cc_helper_log("take step " .. tostring(step) .. ": no button (cch_out_btn missing) -> nothing done")
+        return
+    end
+    Cc_helper_log(string.format("take step %s (%s, %s)", tostring(step), Cc_helper_btn_tag(out_btn), Cc_helper_frames_tag()))
+    g.cch_run = {
+        mode = "take",
+        step = step
+    }
     if step == 0 then
+        g.cch_log_last = nil
+        out_btn:SetUserValue("REQ_TIME", 0)
         out_btn:SetUserValue("STEP", 0)
         out_btn:RunUpdateScript("Cc_helper_equip_take_warehouse_item", 0.1)
     elseif step == 1 then
@@ -7706,7 +8462,8 @@ function Cc_helper_take_item(frame, out_btn, str, step)
         out_btn:RunUpdateScript("Cc_helper_out_btn_agm_reserve", 0.1)
     elseif step == 6 then
         out_btn:SetUserValue("STEP", 6)
-        if g.cc_helper_settings[g.cid].mcc == 1 then
+        -- 새 클라에서는 MCC 연동을 건너뛴다(MCC 가 쉰다) / MCC linkage is parked on the new client
+        if g.cc_helper_settings[g.cid].mcc == 1 and not Monster_card_changer_parked() then
             Cc_helper_end_of_operation(out_btn, 1)
             return
         else
@@ -7738,15 +8495,23 @@ function Cc_helper_equip_take_warehouse_item(out_btn)
                 end
             end
         end
+        local accountwarehouse = ui.GetFrame("accountwarehouse")
+        Cc_helper_log(string.format("take: %d registered item(s) found in the team warehouse (wh visible=%s)", #g.cc_helper_take_guids,
+            tostring(accountwarehouse and accountwarehouse:IsVisible())))
         if #g.cc_helper_take_guids == 0 then
             return Cc_helper_equip_take_finish(out_btn)
         end
-        local handle = ui.GetFrame("accountwarehouse"):GetUserIValue("HANDLE")
+        if not accountwarehouse or accountwarehouse:IsVisible() == 0 then
+            Cc_helper_log("take step 0: team warehouse is not visible -> cannot take, go on with what is in the inventory")
+            return Cc_helper_equip_take_finish(out_btn)
+        end
+        local handle = accountwarehouse:GetUserIValue("HANDLE")
         item.TakeItemFromWarehouse_List(IT_ACCOUNT_WAREHOUSE, session.GetItemIDList(), handle)
         out_btn:SetUserValue("REQ_TIME", imcTime.GetAppTime())
         return 1
     end
     if not g.cc_helper_take_guids or #g.cc_helper_take_guids == 0 then
+        Cc_helper_log("take step 0: item list lost while waiting")
         ui.SysMsg("{#FF0000}Data Error: Item list lost.")
         return Cc_helper_equip_take_finish(out_btn)
     end
@@ -7754,6 +8519,7 @@ function Cc_helper_equip_take_warehouse_item(out_btn)
         if not session.GetInvItemByGuid(guid) then
             local elapsed = imcTime.GetAppTime() - req_time
             if elapsed > 3.0 then
+                Cc_helper_log("take step 0: timeout 3s, still not in the inventory: " .. tostring(guid))
                 ui.SysMsg(g.lang == "Japanese" and "{#FF0000}倉庫取り出しタイムアウト" or
                               "{#FF0000}Warehouse take timeout")
                 return Cc_helper_equip_take_finish(out_btn) -- タイムアウト強制終了
@@ -7801,19 +8567,28 @@ function Cc_helper_equip_card(out_btn)
         if iesid ~= "" then
             local inv_item = session.GetInvItemByGuid(iesid)
             if inv_item then
-                local inv_tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-                inv_tab:SelectTab(4)
-                MONSTERCARDSLOT_FRAME_OPEN()
-                local arg_str = string.format("%d#%s", card_index, tostring(iesid))
-                pc.ReqExecuteTx("SCR_TX_EQUIP_CARD_SLOT", arg_str)
-                return 1
+                -- 🔴 서버가 끼워 주지 않으면 여기서 끝없이 돌았다(조용히). 5초(50틱) 넘으면 포기하고 다음 단계로 간다
+                local wait = out_btn:GetUserIValue("CARD_WAIT") + 1
+                out_btn:SetUserValue("CARD_WAIT", wait)
+                if wait <= 50 then
+                    g.inv_select_tab(4)
+                    Cc_helper_card_frame_open("take " .. tostring(key))
+                    Cc_helper_log_once("take_card_" .. tostring(key), string.format("take: %s card -> equip request (slot %d)", tostring(key), card_index))
+                    local arg_str = string.format("%d#%s", card_index, tostring(iesid))
+                    pc.ReqExecuteTx("SCR_TX_EQUIP_CARD_SLOT", arg_str)
+                    return 1
+                end
+                Cc_helper_log(string.format("take: %s card not equipped after 5s -> give up on it, go on", tostring(key)))
             elseif not inv_item and try <= 4 then
                 out_btn:SetUserValue("TRY", try + 1)
                 return 1
+            else
+                Cc_helper_log(string.format("take: %s card registered but not in the inventory -> skip", tostring(key)))
             end
         end
     end
-    out_btn:StopUpdateScript("cc_helper_equip_card")
+    out_btn:SetUserValue("CARD_WAIT", 0)
+    out_btn:StopUpdateScript("Cc_helper_equip_card")
     Cc_helper_take_item(nil, out_btn, nil, next_step)
     return 0
 end
@@ -7834,13 +8609,13 @@ function Cc_helper_equips_reserve(out_btn)
     }, {
         ["CORE"] = "core"
     }}
+    g.cch_equip_try = nil
     out_btn:RunUpdateScript("Cc_helper_equips", 0.1)
 end
 
 function Cc_helper_equips(out_btn)
     local inventory = ui.GetFrame("inventory")
-    local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-    inventype_Tab:SelectTab(1)
+    g.inv_select_tab(1)
     local function IsEquipable(cls_id)
         local lv = GETMYPCLEVEL()
         local job = GETMYPCJOB()
@@ -7863,14 +8638,25 @@ function Cc_helper_equips(out_btn)
                         local item_obj = GetIES(inv_item:GetObject())
                         local cls_id = item_obj.ClassID
                         if IsEquipable(cls_id) then
-                            ITEM_EQUIP(inv_item.invIndex, spot)
-                            return 1
+                            -- 서버가 끼워 주지 않는 아이템에서 끝없이 돌지 않게 아이템마다 30번(3초)까지만 시도한다
+                            g.cch_equip_try = g.cch_equip_try or {}
+                            local n = (g.cch_equip_try[guid] or 0) + 1
+                            g.cch_equip_try[guid] = n
+                            if n <= 30 then
+                                Cc_helper_log_once("take_eq_" .. tostring(equip_key), string.format("take: ITEM_EQUIP %s -> %s (invIndex %s)", tostring(equip_key), tostring(spot), tostring(inv_item.invIndex)))
+                                ITEM_EQUIP(inv_item.invIndex, spot)
+                                return 1
+                            end
+                            Cc_helper_log_once("take_eqx_" .. tostring(equip_key), "take: " .. tostring(equip_key) .. " not equipped after 3s -> skip")
+                        else
+                            Cc_helper_log_once("take_eqn_" .. tostring(equip_key), "take: " .. tostring(equip_key) .. " cannot be equipped by this character (CheckEquip) -> skip")
                         end
                     end
                 end
             end
         end
     end
+    g.cch_equip_try = nil
     out_btn:StopUpdateScript("Cc_helper_equips")
     Cc_helper_take_item(nil, out_btn, nil, 3)
 end
@@ -7879,8 +8665,8 @@ function Cc_helper_take_agm_reserve(out_btn)
     local inventory = ui.GetFrame("inventory")
     local equips = {"RH", "LH", "RH_SUB", "LH_SUB"}
     for _, slot_name in ipairs(equips) do
-        local equip_slot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-        local icon = equip_slot:GetIcon()
+        local equip_slot = g.equip_slot(slot_name)
+        local icon = equip_slot and equip_slot:GetIcon()
         if icon then
             local icon_info = icon:GetInfo()
             local guid = icon_info:GetIESID()
@@ -7901,8 +8687,8 @@ function Cc_helper_take_agm_reserve(out_btn)
         local found_count = 0
         local inventory = ui.GetFrame("inventory")
         for _, slot_name in ipairs(equipSlots) do
-            local equipSlot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-            local icon = equipSlot:GetIcon()
+            local equipSlot = g.equip_slot(slot_name)
+            local icon = equipSlot and equipSlot:GetIcon()
             if icon then
                 local icon_info = icon:GetInfo()
                 local guid = icon_info:GetIESID()
@@ -7922,6 +8708,7 @@ function Cc_helper_take_agm_reserve(out_btn)
                     out_btn:GetName())
                 local no_scp = string.format("Cc_helper_take_msg_func('%s','%s',%d)", top_frame:GetName(),
                     out_btn:GetName(), 1)
+                Cc_helper_log("take step 4: asking whether to swap aether gems (MsgBox) - the run waits for the answer")
                 ui.MsgBox(msg, yes_scp, no_scp)
                 return
             else
@@ -7938,7 +8725,12 @@ end
 
 function Cc_helper_take_msg_func(top_frame_name, out_btn_name, is_no_scp)
     local top_frame = ui.GetFrame(top_frame_name)
-    local out_btn = GET_CHILD(top_frame, "cch_out_btn")
+    local out_btn = top_frame and GET_CHILD(top_frame, "cch_out_btn")
+    if not out_btn then
+        Cc_helper_log("take: aethergem answer came but cch_out_btn is gone (" .. tostring(top_frame_name) .. ") -> run ends")
+        g.cch_run = nil
+        return
+    end
     if not is_no_scp then
         Cc_helper_take_agm(out_btn)
     else
@@ -7948,8 +8740,7 @@ end
 
 function Cc_helper_take_agm(out_btn)
     local inventory = ui.GetFrame("inventory")
-    local inv_tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-    inv_tab:SelectTab(6)
+    g.inv_select_tab(6)
     local gems = {}
     for i = 1, 4 do
         local clsid = g.cc_helper_settings[g.cid].items["gem" .. i].clsid
@@ -7999,6 +8790,7 @@ function Cc_helper_take_agm(out_btn)
     table.sort(g.cc_helper_take_gems, function(a, b)
         return a.level > b.level
     end)
+    Cc_helper_log(string.format("take step 4: aether gems found = %d (warehouse + inventory)", #g.cc_helper_take_gems))
     if #g.cc_helper_take_gems < 4 then
         local msg = g.lang == "Japanese" and "{ol}指定のエーテルジェムが4個ありません" or
                         "{ol}You don't have 4 of the Aether Gems"
@@ -8026,8 +8818,8 @@ function Cc_helper_out_btn_agm_reserve(out_btn)
     local equips = {"RH_SUB", "LH_SUB", "RH", "LH"}
     local inventory = ui.GetFrame("inventory")
     for _, slot_name in ipairs(equips) do
-        local equip_slot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-        local icon = equip_slot:GetIcon()
+        local equip_slot = g.equip_slot(slot_name)
+        local icon = equip_slot and equip_slot:GetIcon()
         if icon then
             local icon_info = icon:GetInfo()
             local iesid = icon_info:GetIESID()
@@ -8045,17 +8837,22 @@ function Cc_helper_out_btn_agm_reserve(out_btn)
     local msg = g.lang == "Japanese" and "{ol}武器4ヶ所着けてください" or
                     "{ol}Please equip weapons in 4 slots"
     ui.SysMsg(msg)
+    Cc_helper_log(string.format("take step 5: weapons equipped = %d of 4 -> aethergem skipped", eq_count))
     out_btn:StopUpdateScript("Cc_helper_out_btn_agm_reserve")
-    cc_helper_take_item(nil, out_btn, nil, 6)
+    -- 🔴 여기는 `cc_helper_take_item`(소문자, 없는 함수)을 불러 nil 호출 에러로 끝났다 → 올바른 이름으로
+    Cc_helper_take_item(nil, out_btn, nil, 6)
     return 0
 end
 
 function Cc_helper_out_btn_agm(out_btn)
     local inventory = ui.GetFrame("inventory")
     if inventory:IsVisible() == 0 then
+        Cc_helper_log("take aethergem: STOP, inventory is not visible (" .. Cc_helper_frames_tag() .. ")")
+        g.cch_run = nil
         out_btn:StopUpdateScript("Cc_helper_out_btn_agm")
         return 0
     end
+    Cc_helper_log_once("take_agm", "take aethergem: AG_STEP " .. tostring(out_btn:GetUserIValue("AG_STEP")))
     local ag_step = out_btn:GetUserIValue("AG_STEP")
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     local spot_nums = {8, 9, 30}
@@ -8169,15 +8966,14 @@ end
 
 function Cc_helper_end_of_operation(btn, is_mcc)
     local inventory = ui.GetFrame("inventory")
-    local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-    if inventype_Tab then
-        inventype_Tab:SelectTab(0)
-    end
+    g.inv_select_tab(0)
+    Cc_helper_log(string.format("END of operation (%s, %s)", Cc_helper_btn_tag(btn), Cc_helper_frames_tag()))
+    g.cch_run = nil
     ui.SysMsg("{ol}[CCH]End of Operation")
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     goddess_equip_manager:ShowWindow(0)
     local monstercardslot = ui.GetFrame("monstercardslot")
-    if monstercardslot:IsVisible() == 1 and not is_mcc then
+    if monstercardslot and monstercardslot:IsVisible() == 1 and not is_mcc then
         monstercardslot:RunUpdateScript("MONSTERCARDSLOT_CLOSE", 0.5)
     end
     -- 창을 닫으면 닫기 훅이 cch 버튼을 지운다 → 이름은 먼저 읽어 둔다
@@ -9859,10 +10655,30 @@ g.continue_reinforce = {
     count = 0,
     premium_mat = false,
     normal_mat = false,
+    cancel = false,
+    chain_pending = false,
+    keep_going = false,
     inv_tbl = {}
 }
 function continue_reinforce_on_init()
     if g.settings.continue_reinforce.use == 0 then
+        return
+    end
+    -- 저장된 "성공후 계속" 을 런타임 값으로 / the saved keep-going switch
+    g.continue_reinforce.keep_going = g.settings.continue_reinforce.keep_going == 1
+    -- 2026-12-15 UI 패치: 새 재련 창에서는 v2 로 돈다(이 구간 끝의 설명). _END_REFORGE_REINFORCE_EXEC 는 클라에서 정의가 사라졌다
+    -- the redesigned reinforce window runs the v2 chain (see the end of this section)
+    if Continue_reinforce_v2_mode() then
+        g.continue_reinforce.cancel = false
+        Continue_reinforce_v2_stop(ui.GetFrame("goddess_equip_manager"), false)
+        g.setup_hook_and_event(g.addon, "GODDESS_EQUIP_MANAGER_OPEN", "Continue_reinforce_v2_on_open", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_REFORGE_TAB_CHANGE", "Continue_reinforce_v2_on_tab", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_REFORGE_REG_ITEM", "Continue_reinforce_v2_on_reg_item", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_FINISH_REINFORCE_RESULT", "Continue_reinforce_v2_on_finish", true)
+        return
+    end
+    if type(_G["_END_REFORGE_REINFORCE_EXEC"]) ~= "function" then
+        g.patch_skip("Continue_reinforce", "_END_REFORGE_REINFORCE_EXEC / GODDESS_MGR_FINISH_REINFORCE_RESULT")
         return
     end
     g.setup_hook_and_event(g.addon, "GODDESS_MGR_TAB_CHANGE", "Continue_reinforce_GODDESS_MGR_TAB_CHANGE", true)
@@ -9890,6 +10706,12 @@ end
 
 function Continue_reinforce_GODDESS_EQUIP_MANAGER_OPEN()
     local goddess_equip_manager = ui.GetFrame('goddess_equip_manager')
+    -- 새 재련 창: 배치는 v2 가 한다(아래는 옛 창의 컨트롤 — ref_ok_reinforce 등 — 을 쓴다)
+    -- the redesigned window is laid out by v2; the code below uses controls of the old window
+    if Continue_reinforce_v2_mode() then
+        Continue_reinforce_v2_build(goddess_equip_manager)
+        return
+    end
     local reinf_left_bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'reinf_left_bg')
     local reinf_no_msgbox = GET_CHILD_RECURSIVELY(reinf_left_bg, 'reinf_no_msgbox')
     AUTO_CAST(reinf_no_msgbox)
@@ -10036,6 +10858,16 @@ function Continue_reinforce_setting_change(frame, ctrl)
             g.continue_reinforce.use = true
             ctrl:SetImage("test_com_ability_on")
         end
+    elseif ctrl_name == "keep_toggle" then
+        g.continue_reinforce.keep_going = not g.continue_reinforce.keep_going
+        g.settings.continue_reinforce.keep_going = g.continue_reinforce.keep_going and 1 or 0
+        _nexus_addons_save_settings()
+        ctrl:SetImage(g.continue_reinforce.keep_going and "ability_on" or "ability_off")
+    elseif ctrl_name == "target_toggle" then
+        -- 상자를 다시 그리기 전에 칸의 숫자를 먼저 저장한다(다시 그리면 칸이 저장값으로 돌아간다)
+        Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), false)
+        g.settings.continue_reinforce.target_use = g.settings.continue_reinforce.target_use == 1 and 0 or 1
+        _nexus_addons_save_settings()
     elseif ctrl_name == "clear" then
         g.continue_reinforce.rf_count = 0
         local format_string
@@ -10499,6 +11331,574 @@ function Continue_reinforce_GODDESS_MGR_REFORGE_TAB_CHANGE()
         goddess_equip_manager:RemoveChild("gbox")
     end
 end
+
+-- ── v1.1.1 §1: 목표 단계에서 멈춤 (yomae_menu v1.1.1 에서 옮김 / ported from yomae_menu v1.1.1) ──
+-- 판정은 하나뿐이다: **지금 단계(Reinforce_2) >= 목표면 강화 요청을 보내지 않는다.**
+-- 실패로 단계가 내려가든 한 번에 2 이상 오르든 목표를 넘겨서 보내는 일은 없다
+-- 저장은 계정 공통(g.settings.continue_reinforce.target_use / target_lv)
+-- one rule everywhere: no request is sent once Reinforce_2 has reached the target
+
+-- 입력할 수 있는 가장 높은 단계. 게임의 GET_MAX_REINFORCE_POINT(장비 레벨) = 30
+-- (shared_item_goddess_reinforce.lua 의 MAX_REINFORCE_POINT). 함수가 없으면 30 으로 본다
+function Continue_reinforce_target_max(goddess_equip_manager)
+    local use_lv = 0
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'ref_slot')
+    if ref_slot ~= nil then
+        use_lv = ref_slot:GetUserIValue('ITEM_USE_LEVEL')
+    end
+    local max = nil
+    if type(GET_MAX_REINFORCE_POINT) == "function" then
+        max = tonumber(GET_MAX_REINFORCE_POINT(use_lv))
+    end
+    if max == nil or max < 1 then
+        max = 30
+    end
+    return max
+end
+
+-- 저장된 목표. 값이 깨져 있으면 기본값 20 으로 본다
+function Continue_reinforce_target_lv()
+    local n = tonumber(g.settings.continue_reinforce.target_lv)
+    if n == nil or n < 1 then
+        return 20
+    end
+    return math.floor(n)
+end
+
+-- 강화 칸에 올린 장비의 지금 단계. 장비가 없으면 nil
+function Continue_reinforce_cur_lv(goddess_equip_manager)
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'ref_slot')
+    if ref_slot == nil then
+        return nil
+    end
+    local guid = ref_slot:GetUserValue('ITEM_GUID')
+    if guid == nil or guid == 'None' then
+        return nil
+    end
+    local inv_item = session.GetInvItemByGuid(guid)
+    if inv_item == nil then
+        return nil
+    end
+    local item_obj = GetIES(inv_item:GetObject())
+    if item_obj == nil then
+        return nil
+    end
+    return tonumber(TryGetProp(item_obj, 'Reinforce_2', 0)) or 0
+end
+
+-- true = 목표에 닿았다 → 부른 쪽은 요청을 보내지 않는다. 채팅 한 줄 + debug_log.txt 한 줄을 남긴다
+-- where: "start"(첫 강화 버튼) / "success"(성공 직후) / "keep_going_step" / "chain"(재요청 관문)
+function Continue_reinforce_target_reached(goddess_equip_manager, where)
+    if g.settings.continue_reinforce.target_use ~= 1 then
+        return false
+    end
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if cur == nil then
+        return false
+    end
+    local target = Continue_reinforce_target_lv()
+    if cur < target then
+        return false
+    end
+    g.log_to_file(string.format("creinf stop: lv %d >= target %d (%s)", cur, target, where))
+    local head = "{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}"
+    if where == "start" then
+        CHAT_SYSTEM(head .. string.format(Indun_panel_entry_t("이미 +%d (목표 +%d), 시작하지 않음", "すでに +%d (目標 +%d)、開始しません",
+            "already +%d (target +%d), not starting"), cur, target))
+    else
+        CHAT_SYSTEM(head .. string.format(Indun_panel_entry_t("목표 +%d 도달, 멈춤", "目標 +%d に到達、停止", "target +%d reached, stopped"),
+            target))
+    end
+    return true
+end
+
+-- 입력 칸의 값을 검사해서 저장한다. 1 ~ 최대 단계의 정수만 받는다.
+-- 틀린 값(빈칸 · 0 · 최대 초과)은 저장하지 않고 칸을 저장된 값으로 되돌린다
+-- is_typing: 타이핑 도중에는 칸을 건드리지 않는다(지우고 다시 쓰는 중일 수 있다) — 맞는 값만 조용히 저장한다
+function Continue_reinforce_target_commit(goddess_equip_manager, is_typing)
+    -- 새 재련 창의 상자 이름은 creinf_box(v2), 옛 창은 gbox
+    local gbox = GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box") or
+                     GET_CHILD_RECURSIVELY(goddess_equip_manager, "gbox")
+    if gbox == nil then
+        return
+    end
+    local target_edit = GET_CHILD(gbox, "target_edit")
+    if target_edit == nil then
+        return
+    end
+    AUTO_CAST(target_edit)
+    local saved = Continue_reinforce_target_lv()
+    local max = Continue_reinforce_target_max(goddess_equip_manager)
+    local n = tonumber(target_edit:GetText())
+    if n ~= nil and n == math.floor(n) and n >= 1 and n <= max then
+        if g.settings.continue_reinforce.target_lv ~= n then
+            g.settings.continue_reinforce.target_lv = n
+            _nexus_addons_save_settings()
+        end
+        return
+    end
+    if is_typing then
+        return
+    end
+    target_edit:SetText(tostring(saved))
+    CHAT_SYSTEM("{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}" ..
+                    string.format(Indun_panel_entry_t("목표는 1~%d 사이 숫자만 됩니다 (목표 +%d 유지)",
+            "目標は 1~%d の数字のみです (目標 +%d のまま)", "the target must be a number from 1 to %d (kept +%d)"), max, saved))
+end
+
+-- 타이핑할 때마다: 맞는 값이면 바로 저장
+function Continue_reinforce_target_typed(parent, ctrl)
+    Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), true)
+end
+
+-- Enter · 포커스 아웃: 저장하고, 틀린 값이면 되돌린다
+function Continue_reinforce_target_enter(parent, ctrl)
+    Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), false)
+end
+
+-- 첫 강화 버튼. 게임 버튼의 LBUTTONUP 을 이 함수로 바꿔 달았다(원본 = GODDESS_MGR_REFORGE_REINFORCE_EXEC).
+-- 🔴 연속 강화가 꺼져 있으면 **원본을 그대로 부른다** — 스크립트만 남고 기능이 꺼진 상태에서 게임 버튼이 먹통이 되면 안 된다
+-- the game's own button now lands here; with the feature off it is a plain pass-through
+function Continue_reinforce_start_click(parent, btn)
+    if g.continue_reinforce.use and g.settings.continue_reinforce and g.settings.continue_reinforce.use == 1 then
+        local goddess_equip_manager = parent:GetTopParentFrame()
+        -- 칸에 틀린 값이 남아 있으면 여기서 되돌린다(보이는 숫자와 실제 목표가 어긋나지 않게)
+        Continue_reinforce_target_commit(goddess_equip_manager, false)
+        if Continue_reinforce_target_reached(goddess_equip_manager, "start") then
+            return
+        end
+        if Continue_reinforce_v2_mode() then
+            Continue_reinforce_v2_arm(goddess_equip_manager) -- 이 클릭에서 연쇄가 시작된다(결과 뒤에 v2 가 이어 간다)
+        end
+    end
+    GODDESS_MGR_REFORGE_REINFORCE_EXEC(parent, btn)
+end
+
+-- 창(또는 강화 탭)을 **새로 열 때만** 불린다. 설정 토글이 부르는 재배치와 구별하려고 따로 뒀다.
+-- 🔴 보조제 선택은 창을 닫으면 클라가 비운다 — 그런데 우리 플래그(normal_mat/premium_mat)는
+--    전역이라 켜진 채 남아서, 다시 열면 **아무것도 안 올라갔는데 스위치만 ON** 이었다
+--    (사용자 지적 2026-09-20). 표시와 실제가 어긋나면 사용자는 켠 줄 알고 그냥 강화한다
+
+function Continue_reinforce_update_mat_btns(gbox)
+    if gbox == nil then
+        return
+    end
+    local normal = GET_CHILD(gbox, "normal")
+    if normal ~= nil then
+        AUTO_CAST(normal)
+        normal:SetImage(g.continue_reinforce.normal_mat and "ability_on" or "ability_off")
+    end
+    local premium = GET_CHILD(gbox, "premium")
+    if premium ~= nil then
+        AUTO_CAST(premium)
+        premium:SetImage(g.continue_reinforce.premium_mat and "ability_on" or "ability_off")
+    end
+end
+
+-- ============================================================
+-- 2026-12-15 UI 패치(rev 417421) — 새 재련 창의 연속 강화 (v2)
+--   옛 흐름: [강화] → 결과 연출 → `_END_REFORGE_REINFORCE_EXEC` → [확인](ref_ok_reinforce)으로 칸을 비우고 재료를 다시 올림.
+--            우리는 그 `_END…` 를 훅해서 [확인] · 재료 등록 · [강화] 를 대신 눌렀다.
+--   새 흐름(goddess_equip_manager.lua:1297~1456): 버튼은 [강화](ref_do_reinforce) 하나다. 요청 중에는 버튼이 "처리 중…" 으로 잠기고,
+--            결과가 오면 장비는 칸에 그대로 남고 주재료는 게임이 다시 계산한다. 연출이 끝나면 `GODDESS_MGR_FINISH_REINFORCE_RESULT(serial)`
+--            이 버튼을 다시 연다. 보조제는 성공하면 비워지고 실패하면 고른 것이 남는다.
+--            `_END_REFORGE_REINFORCE_EXEC` · `GODDESS_MGR_REINFORCE_CLEAR_BTN` · `ref_ok_reinforce` 는 없어졌다.
+--   v2: · 첫 클릭은 게임 버튼 그대로(우리 함수가 목표 단계만 보고 **원본을 부른다**)
+--       · `GODDESS_MGR_FINISH_REINFORCE_RESULT` 뒤(원본 먼저)에 이어 갈지 정한다: 실패 → 다시 / 성공 → "성공후 계속" 이 켜져 있고 목표 전이면 다시
+--       · 다시 보낼 때는 게임의 확인창 없는 요청 함수 `_GODDESS_MGR_REFORGE_REINFORCE_EXEC()` 를 부른다(재료 · 잠금 검사는 그 함수와 버튼 상태가 한다)
+--       · 보조제 스위치가 켜져 있으면 보낼 때마다 다시 채운다 — 게임 함수 `GODDESS_MGR_REFORGE_REINFORCE_UPDATE(frame, {guid = 개수})` 로
+--       · 성공/실패는 보내기 직전 단계(Reinforce_2)와 비교해서 안다(새 창에는 REINFORCE_RESULT UserValue 가 없다)
+--   상자는 강화 탭 상자(ref_reinforce_bg) 안, [확인 창 생략] 과 [강화] 사이의 빈 줄에 한 줄로 놓는다 → 탭을 바꾸면 같이 숨는다
+--   옛 클라(`GODDESS_MGR_FINISH_REINFORCE_RESULT` 가 없다)에서는 위쪽의 예전 코드가 그대로 돈다(목표 단계 · 성공후 계속은 v2 에만 있다)
+--   ported from yomae_menu v1.1.5 (with the v1.1.1 target-level stop it builds on); the old client keeps the old code above
+-- ============================================================
+function Continue_reinforce_v2_mode()
+    return type(_G["GODDESS_MGR_FINISH_REINFORCE_RESULT"]) == "function" and
+               type(_G["_GODDESS_MGR_REFORGE_REINFORCE_EXEC"]) == "function"
+end
+
+function Continue_reinforce_v2_on()
+    return g.continue_reinforce.use == true and type(g.settings.continue_reinforce) == "table" and
+               g.settings.continue_reinforce.use == 1
+end
+
+-- 강화 탭이 보이는 중인가 / is the reinforce page showing
+function Continue_reinforce_v2_tab_open(goddess_equip_manager)
+    if not goddess_equip_manager or goddess_equip_manager:IsVisible() == 0 then
+        return false
+    end
+    local bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_reinforce_bg")
+    return bg ~= nil and bg:IsVisible() == 1
+end
+
+function Continue_reinforce_v2_build(goddess_equip_manager)
+    if not goddess_equip_manager then
+        return
+    end
+    local bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_reinforce_bg")
+    local reinf_no_msgbox = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_no_msgbox")
+    local ref_do_reinforce = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_do_reinforce")
+    if not bg or not reinf_no_msgbox or not ref_do_reinforce then
+        g.patch_skip("Continue_reinforce", "ref_reinforce_bg / reinf_no_msgbox / ref_do_reinforce")
+        return
+    end
+    -- 메뉴에서 기능을 껐으면(훅은 이번 맵 동안 남아 있다) 우리 상자를 치우고 게임 버튼을 원래대로 돌려놓는다
+    if type(g.settings.continue_reinforce) ~= "table" or g.settings.continue_reinforce.use ~= 1 then
+        bg:RemoveChild("creinf_box")
+        AUTO_CAST(ref_do_reinforce)
+        ref_do_reinforce:SetEventScript(ui.LBUTTONUP, "GODDESS_MGR_REFORGE_REINFORCE_EXEC")
+        return
+    end
+    local on = Continue_reinforce_v2_on()
+    AUTO_CAST(reinf_no_msgbox)
+    if on then
+        reinf_no_msgbox:SetCheck(1) -- 연속 강화는 확인창 없이 보낸다(예전과 같다). 꺼져 있을 때는 사용자가 고른 대로 둔다
+    end
+    AUTO_CAST(ref_do_reinforce)
+    -- 첫 클릭도 목표 판정을 지나게 한다. 그 함수는 **항상 원본을 부른다**(꺼져 있으면 그냥 통과)
+    ref_do_reinforce:SetEventScript(ui.LBUTTONUP, "Continue_reinforce_start_click")
+    local box = bg:CreateOrGetControl("groupbox", "creinf_box", 200, 494, 616, 40)
+    AUTO_CAST(box)
+    box:SetSkinName("None")
+    local use_toggle = box:CreateOrGetControl("picture", "use_toggle", 0, 5, 56, 28)
+    AUTO_CAST(use_toggle)
+    use_toggle:SetImage(g.continue_reinforce.use and "test_com_ability_on" or "test_com_ability_off")
+    use_toggle:SetEnableStretch(1)
+    use_toggle:EnableHitTest(1)
+    use_toggle:SetTextTooltip(Indun_panel_entry_t("{ol}ON/연속 강화를 씁니다{nl}실패하면 성공할 때까지 자동으로 다시 강화합니다",
+        "{ol}ON/Continue Reinfoceを使用", "{ol}ON/Use Continue Reinforce"))
+    use_toggle:SetEventScript(ui.LBUTTONUP, "Continue_reinforce_setting_change")
+    local names = {"normal", "premium", "keep_toggle", "target_toggle"}
+    if not on then
+        for _, name in ipairs(names) do
+            box:RemoveChild(name)
+            box:RemoveChild(name .. "_label")
+        end
+        box:RemoveChild("target_label")
+        box:RemoveChild("target_edit")
+        box:RemoveChild("cancel")
+        return
+    end
+    local function cr_sw(name, x, is_on, scp, tip)
+        local sw = box:CreateOrGetControl("picture", name, x, 12, 40, 16)
+        AUTO_CAST(sw)
+        sw:SetImage(is_on and "ability_on" or "ability_off")
+        sw:SetEnableStretch(1)
+        sw:EnableHitTest(1)
+        sw:SetTextTooltip(tip)
+        sw:SetEventScript(ui.LBUTTONUP, scp)
+    end
+    local normal_tip = Indun_panel_entry_t("{ol}ON/강화 보조제를 자동으로 올려 둡니다", "{ol}ON/強化補助剤をセットします",
+        "{ol}ON/Set the reinforcement aid")
+    local normal_label = box:CreateOrGetControl("richtext", "normal_label", 60, 10, 50, 20)
+    normal_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("보조제", "補助剤", "Aid"))
+    normal_label:SetTextAlign("right", "center")
+    normal_label:SetTextTooltip(normal_tip)
+    cr_sw("normal", 112, g.continue_reinforce.normal_mat, "Continue_reinforce_v2_mat_toggle", normal_tip)
+    local premium_tip = Indun_panel_entry_t("{ol}ON/프리미엄 강화 보조제를 자동으로 올려 둡니다", "{ol}ON/プレミアム強化補助剤をセットします",
+        "{ol}ON/Set the Premium Reinforcement Aid")
+    local premium_label = box:CreateOrGetControl("richtext", "premium_label", 156, 10, 72, 20)
+    premium_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("프리미엄", "プレミアム", "Premium"))
+    premium_label:SetTextAlign("right", "center")
+    premium_label:SetTextTooltip(premium_tip)
+    cr_sw("premium", 230, g.continue_reinforce.premium_mat, "Continue_reinforce_v2_mat_toggle", premium_tip)
+    -- 성공해도 멈추지 않고 계속 올릴지. 재료를 크게 태울 수 있으니 기본은 꺼 둔다
+    local keep_tip = Indun_panel_entry_t("{ol}ON/강화에 성공해도 멈추지 않고{nl}재료가 떨어질 때까지 계속 강화합니다",
+        "{ol}ON/強化に成功しても止まらず{nl}材料が尽きるまで強化し続けます",
+        "{ol}ON/Keep reinforcing after a success{nl}until the materials run out")
+    local keep_label = box:CreateOrGetControl("richtext", "keep_toggle_label", 274, 10, 76, 20)
+    keep_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("성공후 계속", "成功後継続", "Keep going"))
+    keep_label:SetTextAlign("right", "center")
+    keep_label:SetTextTooltip(keep_tip)
+    cr_sw("keep_toggle", 352, g.continue_reinforce.keep_going, "Continue_reinforce_setting_change", keep_tip)
+    local target_tip = Indun_panel_entry_t(
+        "{ol}ON/이 단계에 도달하면 연속 강화를 멈춥니다{nl}이미 이 단계 이상이면 강화를 시작하지 않습니다{nl}숫자 칸에 목표 단계를 직접 입력합니다(1~30)",
+        "{ol}ON/この段階に達すると連続強化を止めます{nl}すでにこの段階以上なら強化を開始しません{nl}数字欄に目標段階を直接入力します(1~30)",
+        "{ol}ON/Stops reinforcing when this level is reached{nl}Does not start if the item is already at or above it{nl}Type the target level in the box (1-30)")
+    local target_label = box:CreateOrGetControl("richtext", "target_label", 396, 10, 48, 20)
+    target_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("목표 +", "目標 +", "Stop +"))
+    target_label:SetTextAlign("right", "center")
+    target_label:SetTextTooltip(target_tip)
+    local target_edit = box:CreateOrGetControl("edit", "target_edit", 446, 9, 28, 22)
+    AUTO_CAST(target_edit)
+    target_edit:SetSkinName("blackbox_op_80")
+    target_edit:SetFontName("white_14_ol")
+    target_edit:SetTextAlign("center", "center")
+    target_edit:SetNumberMode(1)
+    target_edit:SetMaxLen(2)
+    target_edit:SetText(tostring(Continue_reinforce_target_lv()))
+    target_edit:SetTextTooltip(target_tip)
+    target_edit:SetTypingScp("Continue_reinforce_target_typed")
+    target_edit:SetEventScript(ui.ENTERKEY, "Continue_reinforce_target_enter")
+    target_edit:SetEventScript(ui.LOST_FOCUS, "Continue_reinforce_target_enter")
+    cr_sw("target_toggle", 478, g.settings.continue_reinforce.target_use == 1, "Continue_reinforce_setting_change", target_tip)
+    local cancel = box:CreateOrGetControl("button", "cancel", 524, 4, 90, 32)
+    AUTO_CAST(cancel)
+    cancel:SetSkinName("test_red_button")
+    cancel:SetText("{@st41b}{s16}Cancel")
+    cancel:SetTextTooltip(Indun_panel_entry_t("{ol}연속 강화를 멈춥니다{nl}이미 보낸 강화 한 번은 취소되지 않습니다", "{ol}連続強化を中止します",
+        "{ol}Stops the chain{nl}The request already sent still resolves"))
+    cancel:SetEventScript(ui.LBUTTONDOWN, "Continue_reinforce_v2_cancel")
+end
+
+-- 켜 둔 보조제 스위치대로 보조제를 다시 고른다. 꺼진 종류는 지금 고른 개수를 그대로 둔다.
+-- 게임 함수 하나로 반영한다(보조제 줄 · 확률 · 버튼 상태까지 게임이 다시 그린다)
+function Continue_reinforce_v2_apply_mats(goddess_equip_manager, notify)
+    local st = g.continue_reinforce
+    local slotset = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_extra_mat_list")
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    if not slotset or not ref_slot or type(_G["GODDESS_MGR_REFORGE_REINFORCE_UPDATE"]) ~= "function" then
+        return
+    end
+    AUTO_CAST(slotset)
+    local use_lv = ref_slot:GetUserIValue("ITEM_USE_LEVEL")
+    if use_lv == 0 or ref_slot:GetUserValue("ITEM_GUID") == "None" then
+        return
+    end
+    local selections = {}
+    local normals = {}
+    local premium_left = tonumber(GET_MAX_PREMIUM_SUB_REVISION_COUNT(use_lv)) or 0
+    local normal_left = tonumber(GET_MAX_SUB_REVISION_COUNT(use_lv)) or 0
+    for i = 0, slotset:GetSlotCount() - 1 do
+        local slot = slotset:GetSlotByIndex(i)
+        local guid = slot:GetUserValue("ITEM_GUID")
+        if slot:GetIcon() ~= nil and guid ~= nil and guid ~= "None" then
+            local inv_item = session.GetInvItemByGuid(guid)
+            if inv_item and inv_item.isLockState ~= true then
+                local kind = slot:GetUserValue("MAT_TYPE")
+                local picked = slot:GetSelectCount()
+                if kind == "premium" and st.premium_mat then
+                    local n = math.min(inv_item.count, premium_left)
+                    if n > 0 then
+                        selections[guid] = n
+                        premium_left = premium_left - n
+                    end
+                elseif kind == "normal" and st.normal_mat then
+                    local item_obj = GetIES(inv_item:GetObject())
+                    local lv = item_obj and tonumber(string.match(item_obj.ClassName, "_([%d]+)_")) or 0
+                    table.insert(normals, {
+                        guid = guid,
+                        count = inv_item.count,
+                        level = lv
+                    })
+                elseif picked > 0 then
+                    selections[guid] = math.min(picked, inv_item.count)
+                end
+            end
+        end
+    end
+    -- 일반 보조제는 낮은 레벨 것부터 쓴다(예전과 같다)
+    table.sort(normals, function(a, b)
+        return a.level < b.level
+    end)
+    local used_higher = false
+    for _, mat in ipairs(normals) do
+        if normal_left <= 0 then
+            break
+        end
+        local n = math.min(mat.count, normal_left)
+        if n > 0 then
+            selections[mat.guid] = n
+            normal_left = normal_left - n
+            if mat.level > use_lv then
+                used_higher = true
+            end
+        end
+    end
+    GODDESS_MGR_REFORGE_REINFORCE_UPDATE(goddess_equip_manager, selections)
+    if notify and used_higher then
+        imcAddOn.BroadMsg("NOTICE_Dm_!", Indun_panel_entry_t("같은 레벨 보조제가 없습니다{nl}상위 레벨 보조제를 씁니다",
+            "同レベルの補助材がありません{nl}上位レベルの補助剤を使用します", "No same-level aid available{nl}Using a higher-level aid"), 2.5)
+    end
+end
+
+-- 보조제 스위치 클릭
+function Continue_reinforce_v2_mat_toggle(parent, ctrl)
+    local st = g.continue_reinforce
+    local name = ctrl:GetName()
+    if name == "normal" then
+        st.normal_mat = not st.normal_mat
+    elseif name == "premium" then
+        st.premium_mat = not st.premium_mat
+    else
+        return
+    end
+    local goddess_equip_manager = ctrl:GetTopParentFrame()
+    Continue_reinforce_update_mat_btns(GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box"))
+    -- 요청이 가 있는 동안에는 건드리지 않는다(다음 회차 직전에 다시 채운다)
+    if st.chain_pending then
+        return
+    end
+    -- 끈 종류는 고른 것을 비운다: 그 종류의 칸 선택을 0 으로 만든 뒤 다시 계산한다
+    local slotset = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_extra_mat_list")
+    if slotset then
+        AUTO_CAST(slotset)
+        local off_kind = (name == "normal" and not st.normal_mat) and "normal" or
+                             ((name == "premium" and not st.premium_mat) and "premium" or nil)
+        if off_kind then
+            for i = 0, slotset:GetSlotCount() - 1 do
+                local slot = slotset:GetSlotByIndex(i)
+                if slot:GetUserValue("MAT_TYPE") == off_kind and slot:GetSelectCount() > 0 then
+                    slot:SetSelectCount(0)
+                    slot:Select(0)
+                end
+            end
+        end
+    end
+    Continue_reinforce_v2_apply_mats(goddess_equip_manager, true)
+end
+
+-- 연쇄를 끝낸다. 보조제 스위치도 끈다(예전과 같다: 끝난 뒤 다음 강화가 보조제를 저절로 태우지 않게)
+function Continue_reinforce_v2_stop(goddess_equip_manager, clear_mats)
+    local st = g.continue_reinforce
+    st.v2_chain = nil
+    st.chain_pending = false
+    st.v2_lv = nil
+    st.v2_guid = nil
+    if not goddess_equip_manager then
+        return
+    end
+    goddess_equip_manager:StopUpdateScript("Continue_reinforce_v2_step")
+    if clear_mats and (st.normal_mat or st.premium_mat) then
+        st.normal_mat = false
+        st.premium_mat = false
+        Continue_reinforce_update_mat_btns(GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box"))
+        if Continue_reinforce_v2_tab_open(goddess_equip_manager) and
+            type(_G["GODDESS_MGR_REFORGE_REINFORCE_UPDATE"]) == "function" then
+            GODDESS_MGR_REFORGE_REINFORCE_UPDATE(goddess_equip_manager) -- 고른 보조제를 비운다
+        end
+    end
+end
+
+function Continue_reinforce_v2_cancel()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    local was_running = g.continue_reinforce.v2_chain == true
+    -- 이미 보낸 요청의 결과는 게임이 처리한다. 연쇄 표시를 내렸으므로 그 뒤로 이어 가지 않는다
+    Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    if was_running then
+        g.log_to_file("creinf v2: cancel")
+    end
+    ui.SysMsg(Indun_panel_entry_t("{ol}연속 강화를 멈췄습니다", "{ol}連続強化を中止しました", "{ol}Continuous Reinforcement Cancelled"))
+end
+
+-- 게임 [강화] 버튼을 눌렀을 때(Continue_reinforce_start_click 이 부른다): 이 장비 · 이 단계에서 연쇄를 시작한다고 적어 둔다
+function Continue_reinforce_v2_arm(goddess_equip_manager)
+    local st = g.continue_reinforce
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if not ref_slot or cur == nil then
+        st.v2_chain = nil
+        return
+    end
+    st.v2_chain = true
+    st.v2_lv = cur
+    st.v2_guid = ref_slot:GetUserValue("ITEM_GUID")
+end
+
+-- 훅: GODDESS_MGR_FINISH_REINFORCE_RESULT(원본이 먼저 돌아 버튼이 다시 열린 뒤). 이어 갈지만 정하고, 보내는 일은 타이머 걸음이 한다
+function Continue_reinforce_v2_on_finish(my_frame, my_msg)
+    local st = g.continue_reinforce
+    if not st.v2_chain then
+        return
+    end
+    st.chain_pending = false
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return
+    end
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if not ref_slot or cur == nil or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false) -- 칸의 장비가 바뀌었다
+        return
+    end
+    local success = st.v2_lv ~= nil and cur > st.v2_lv
+    if success then
+        -- 목표에 닿았거나 "성공후 계속" 이 꺼져 있으면 성공한 자리에서 멈춘다(기본)
+        if Continue_reinforce_target_reached(goddess_equip_manager, "success") or not st.keep_going then
+            Continue_reinforce_v2_stop(goddess_equip_manager, true)
+            return
+        end
+    end
+    goddess_equip_manager:RunUpdateScript("Continue_reinforce_v2_step", success and 0.5 or 0.2)
+end
+
+-- 타이머 걸음(훅 · 방송 밖): 보조제를 다시 채우고 한 번 더 보낸다. RunUpdateScript 핸들러라 반드시 0 을 돌려준다
+function Continue_reinforce_v2_step(goddess_equip_manager)
+    local st = g.continue_reinforce
+    if not st.v2_chain then
+        return 0
+    end
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return 0
+    end
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local ref_do_reinforce = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_do_reinforce")
+    if not ref_slot or not ref_do_reinforce or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return 0
+    end
+    if st.normal_mat or st.premium_mat then
+        Continue_reinforce_v2_apply_mats(goddess_equip_manager, false)
+    end
+    -- 보내기 직전에 한 번 더 본다(기다리는 사이에 목표를 바꿨을 수 있다)
+    if Continue_reinforce_target_reached(goddess_equip_manager, "chain") then
+        Continue_reinforce_v2_stop(goddess_equip_manager, true)
+        return 0
+    end
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    AUTO_CAST(ref_do_reinforce)
+    -- 게임이 버튼을 잠갔으면(재료 부족 · 장비 잠김 · 더 올릴 수 없음 · 아직 처리 중) 보내지 않는다
+    if cur == nil or ref_do_reinforce:IsEnable() ~= 1 then
+        g.log_to_file("creinf v2: stop (button disabled: materials / lock / max)")
+        CHAT_SYSTEM("{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}" ..
+                        Indun_panel_entry_t("재료가 모자라거나 더 강화할 수 없어 멈춤", "材料不足または強化不可のため停止",
+                "stopped: not enough materials or cannot reinforce further"))
+        Continue_reinforce_v2_stop(goddess_equip_manager, true)
+        return 0
+    end
+    st.v2_lv = cur
+    st.chain_pending = true
+    _GODDESS_MGR_REFORGE_REINFORCE_EXEC()
+    return 0
+end
+
+-- 훅: 창을 열 때 — 보조제 선택은 게임이 비우므로 우리 스위치도 꺼진 채로 시작한다
+function Continue_reinforce_v2_on_open()
+    local st = g.continue_reinforce
+    st.normal_mat = false
+    st.premium_mat = false
+    Continue_reinforce_v2_stop(ui.GetFrame("goddess_equip_manager"), false)
+    Continue_reinforce_v2_build(ui.GetFrame("goddess_equip_manager"))
+end
+
+-- 훅: 재련 탭(강화 / 업그레이드 / 연성 / 진화)을 바꿀 때 — 연쇄를 끝내고, 강화 탭이면 상자를 맞춘다
+function Continue_reinforce_v2_on_tab()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    if Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_build(goddess_equip_manager)
+    end
+end
+
+-- 훅: 칸에 장비를 올렸을 때 — 다른 장비면 연쇄를 끝내고, 켜 둔 보조제 스위치대로 채운다
+function Continue_reinforce_v2_on_reg_item()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        return
+    end
+    local st = g.continue_reinforce
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    if st.v2_chain and (not ref_slot or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    end
+    Continue_reinforce_v2_build(goddess_equip_manager)
+    if (st.normal_mat or st.premium_mat) and not st.chain_pending then
+        Continue_reinforce_v2_apply_mats(goddess_equip_manager, true)
+    end
+end
 -- continue_reinforce ここまで
 
 -- pick_item_tracker ここから
@@ -10880,7 +12280,10 @@ function Another_warehouse_on_msg(frame, msg, str, num)
         return
     end
     local awh = ui.GetFrame(addon_name_lower .. "awh")
-    local gb = GET_CHILD(awh, "gb")
+    local gb = awh and GET_CHILD(awh, "gb")
+    if not gb then
+        return -- 우리 창고 창이 아직 없다(창고를 여는 중 · 닫는 중에 온 메시지)
+    end
     AUTO_CAST(gb)
     local cur_pos = gb:GetScrollCurPos()
     awh:SetUserValue("SCROLL_POS", cur_pos)
@@ -10903,14 +12306,20 @@ function Another_warehouse_frame_update_remove(awh)
 end
 
 function Another_warehouse_remove_recurse_guid(awh, guid)
+    -- 포커스가 있는 컨트롤이 **꺼낸 칸**이라고 가정한 코드다(칸을 우클릭/더블클릭해서 꺼낼 때만 맞다).
+    -- CCH 꺼내기 · TAKE SET · 자동 처리처럼 버튼이나 다른 창에서 꺼내면 포커스는 버튼 · 창 · 입력칸이라 GetIcon 이 없다
+    --   (v1.1.5 인게임: "attempt to call a nil value (method 'GetIcon')" 3회, CCH 진행 중). → 칸일 때만 본다.
+    --   칸이 아니어도 목록은 3초 뒤 Another_warehouse_frame_update_remove 가 통째로 다시 그리므로 빠지는 것이 없다
+    --   (칸 종류는 Skill_gem_tooltip_close 와 같은 방법 — GetClassName() == "slot" — 으로 본다)
     local slot = ui.GetFocusObject()
-    if not slot then
+    if not slot or slot:GetClassName() ~= "slot" then
         return
     end
+    AUTO_CAST(slot)
     local icon = slot:GetIcon()
     if icon then
         local icon_info = icon:GetInfo()
-        if icon_info:GetIESID() == guid then
+        if icon_info and icon_info:GetIESID() == guid then
             slot:ClearIcon()
             slot:SetSkinName("invenslot2")
             slot:SetText("")
@@ -11355,9 +12764,9 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
         local warehouse_item = item_list:GetItemByGuid(sorted_guid_list:Get(i))
         if warehouse_item then
             local item_cls = GetIES(warehouse_item:GetObject())
-            local baseid_cls = INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID(warehouse_item:GetIESID())
+            local baseid_cls = Another_warehouse_baseid_cls(warehouse_item:GetIESID(), item_cls)
             if baseid_cls then
-                local type_str = GET_INVENTORY_TREEGROUP(baseid_cls)
+                local type_str = baseid_cls.InvenTabName
                 if type_str ~= 'Quest' and baseid_cls.ClassName ~= 'Unused' then
                     local make_slot = Another_warehouse_check_search_and_filter(warehouse_item, item_cls, search_text)
                     if make_slot and warehouse_item.count > 0 then
@@ -11408,9 +12817,10 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
     local group_order = {"Premium", "EquipGroup", "NonEquipGroup", "Cube", "Gem", "Card", "Recipe", "Material",
                          "HiiddenAbility", "Ancient"}
     local group_caption_map = {}
-    local baseid_list, cnt = GetClassList("inven_baseid")
-    for i = 0, cnt - 1 do
-        local cls = GetClassByIndexFromList(baseid_list, i)
+    -- v1.1.5: 새 클라는 inven_baseid 표를 주지 않는다(GetClassList 가 비어 목록이 통째로 비었다) → 옮겨 둔 표(g.old_inv_rows)를 쓴다
+    local baseid_rows = g.old_inv_rows()
+    for i = 1, #baseid_rows do
+        local cls = baseid_rows[i]
         if cls.TreeGroup ~= "None" then
             group_caption_map[cls.TreeGroup] = cls.TreeGroupCaption
         end
@@ -11425,7 +12835,7 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
         created_slotsets[fav_slotset_name] = fav_slotset
         for _, inv_item in ipairs(fav_item_list) do
             local item_cls = GetIES(inv_item:GetObject())
-            local baseid_cls = INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID(inv_item:GetIESID())
+            local baseid_cls = Another_warehouse_baseid_cls(inv_item:GetIESID(), item_cls)
             local slot_count = fav_slotset:GetSlotCount()
             local count = fav_slotset:GetUserIValue("SLOT_ITEM_COUNT")
             while slot_count <= count do
@@ -11461,8 +12871,8 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
             end
         end
     end
-    for i = 0, cnt - 1 do
-        local baseid_cls = GetClassByIndexFromList(baseid_list, i)
+    for i = 1, #baseid_rows do
+        local baseid_cls = baseid_rows[i]
         local className = baseid_cls.ClassName
         if baseid_cls.MergedTreeTitle ~= "NO" then
             className = baseid_cls.MergedTreeTitle
@@ -11497,7 +12907,7 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
     end
     for _, inv_item in ipairs(warehouse_item_list) do
         local item_cls = GetIES(inv_item:GetObject())
-        local baseid_cls = INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID(inv_item:GetIESID())
+        local baseid_cls = Another_warehouse_baseid_cls(inv_item:GetIESID(), item_cls)
         local className = baseid_cls.ClassName
         if baseid_cls.MergedTreeTitle ~= "NO" then
             className = baseid_cls.MergedTreeTitle
@@ -11545,6 +12955,29 @@ function Another_warehouse_frame_update(awh, gb, search_text, index)
     count_text:SetText("{@st42}" .. item_count .. "/" .. max_count .. "{/}")
     count_text:SetFontName("white_16_ol")
     awh:RunUpdateScript("Another_warehouse_set_scroll_pos")
+    g.old_inv_report("Another_warehouse") -- 표에 없는 분류가 있었으면 세션에 한 번, 요약 한 줄
+end
+
+-- 2026-12-15 UI 패치: 클라의 INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID · GET_INVENTORY_TREEGROUP 가 없어졌고,
+--   inven_baseid 표 자체도 새 클라에서는 읽히지 않는다(yomae_menu v1.1.5 첫 판은 GetInvenBaseID · GetClass("inven_baseid") 에 기대다가
+--   287종 전부 nil → **팀 창고 목록이 통째로 비었다**, 인게임 확인).
+--   → 공용 g.item_old_category(nexus 상단)가 옮겨 둔 표에서 찾는다. 못 찾아도 "기타 (분류 없음)" 줄을 돌려주므로 아이템을 건너뛰지 않는다.
+--   옛 클라(INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID 가 있다)에서는 그 함수가 주는 클래스를 그대로 쓴다
+-- never nil for a real item: unknown categories land in the "etc (unsorted)" row
+function Another_warehouse_baseid_cls(guid, item_cls)
+    local client_func = _G["INV_GET_INVEN_BASEIDCLS_BY_ITEMGUID"]
+    if type(client_func) == "function" then
+        local ok, cls = pcall(client_func, guid)
+        if ok and cls then
+            return cls
+        end
+    end
+    local item_obj = item_cls or GetObjectByGuid(guid)
+    if not item_obj then
+        return nil
+    end
+    local row = g.item_old_category(item_obj)
+    return row
 end
 
 function Another_warehouse_INVENTORY_SORT_BY_NAME(a, b)
@@ -11963,10 +13396,12 @@ function Another_warehouse_on_rbutton(frame, slot, iesid, argnum)
     if g.settings.cc_helper.use == 1 then
         local cch_setting = ui.GetFrame(addon_name_lower .. "cch_setting")
         if cch_setting and cch_setting:IsVisible() == 1 then
+            -- 포커스가 칸이 아닐 수 있다(Another_warehouse_remove_recurse_guid 의 설명) → 칸일 때만 GetIcon
             local slot = ui.GetFocusObject()
-            if not slot then
+            if not slot or slot:GetClassName() ~= "slot" then
                 return
             end
+            AUTO_CAST(slot)
             local icon = slot:GetIcon()
             if icon then
                 local icon_info = icon:GetInfo()
@@ -15504,13 +16939,19 @@ function other_character_skill_list_on_init()
         g.ocsl_layer = _G["current_layer"]
     end
     if g.settings.other_character_skill_list.use == 0 then
-        if _G["other_character_skill_list_frame_open"] == _G["Other_character_skill_list_frame_open"] then
+        -- v1.3.0(yomae_menu v1.1.5 에서): 전에는 `_G[소문자 이름] == _G[대문자 이름]` 으로 "우리가 넣은 별칭인가" 를 봤다. 에러 가드가
+        --   대문자 이름을 래퍼로 바꾸면 그 뒤로는 늘 다르다고 나와 별칭을 못 지운다(재귀는 아니다 — 지우기만 안 된다).
+        --   → 넣은 함수 값을 g 에 적어 두고 그것과 비교한다(다른 애드온이 같은 이름을 쓰면 건드리지 않는다)
+        local alias = _G["other_character_skill_list_frame_open"]
+        if alias ~= nil and (alias == g.ocsl_alias or alias == _G["Other_character_skill_list_frame_open"]) then
             _G["other_character_skill_list_frame_open"] = nil
+            g.ocsl_alias = nil
         end
     else
         if type(_G["Other_character_skill_list_frame_open"]) == "function" then
             if type(_G["other_character_skill_list_frame_open"]) ~= "function" then
-                _G["other_character_skill_list_frame_open"] = _G["Other_character_skill_list_frame_open"]
+                g.ocsl_alias = _G["Other_character_skill_list_frame_open"]
+                _G["other_character_skill_list_frame_open"] = g.ocsl_alias
             end
         end
     end
@@ -15561,8 +17002,8 @@ function Other_character_skill_list_save_enchant()
         end
         local lv = TryGetProp(obj, "Reinforce_2", 0)
         if spot_name == "SHIRT" or spot_name == "PANTS" or spot_name == "GLOVES" or spot_name == "BOOTS" then
-            local slot = GET_CHILD_RECURSIVELY(inventory, spot_name)
-            local icon = slot:GetIcon()
+            local slot = g.equip_slot(spot_name)
+            local icon = slot and slot:GetIcon()
             if icon then
                 local name, skill_lv = shared_skill_enchant.get_enchanted_skill(obj, 1)
                 data[spot_name] = {
@@ -15576,8 +17017,8 @@ function Other_character_skill_list_save_enchant()
             end
         elseif spot_name == "RH" or spot_name == "LH" or spot_name == "RH_SUB" or spot_name == "LH_SUB" or spot_name ==
             "RING1" or spot_name == "RING2" or spot_name == "NECK" then
-            local slot = GET_CHILD_RECURSIVELY(inventory, spot_name)
-            local icon = slot:GetIcon()
+            local slot = g.equip_slot(spot_name)
+            local icon = slot and slot:GetIcon()
             if icon then
                 data[spot_name] = {
                     clsid = obj.ClassID,
@@ -15587,8 +17028,8 @@ function Other_character_skill_list_save_enchant()
                 data[spot_name] = {}
             end
         elseif spot_name == "SEAL" or spot_name == "ARK" or spot_name == "RELIC" then
-            local slot = GET_CHILD_RECURSIVELY(inventory, spot_name)
-            local icon = slot:GetIcon()
+            local slot = g.equip_slot(spot_name)
+            local icon = slot and slot:GetIcon()
             if spot_name == "SEAL" then
                 lv = GET_CURRENT_SEAL_LEVEL(obj)
             elseif spot_name == "ARK" then
@@ -15605,8 +17046,8 @@ function Other_character_skill_list_save_enchant()
                 data[spot_name] = {}
             end
         elseif spot_name == "EARRING" then
-            local slot = GET_CHILD_RECURSIVELY(inventory, spot_name)
-            local icon = slot:GetIcon()
+            local slot = g.equip_slot(spot_name)
+            local icon = slot and slot:GetIcon()
             local option_texts = {}
             if icon then
                 local max_option_count = shared_item_earring.get_max_special_option_count(TryGetProp(obj, 'UseLv', 1))
@@ -15636,8 +17077,8 @@ function Other_character_skill_list_save_enchant()
                 data[spot_name] = {}
             end
         elseif spot_name == "CORE" then -- ！
-            local slot = GET_CHILD_RECURSIVELY(inventory, spot_name)
-            local icon = slot:GetIcon()
+            local slot = g.equip_slot(spot_name)
+            local icon = slot and slot:GetIcon()
             if icon then
                 data[spot_name] = {
                     clsid = obj.ClassID,
@@ -16146,16 +17587,26 @@ end
 
 function Other_character_skill_list_ESCAPE_PRESSED()
     local ocsl = ui.GetFrame(addon_name_lower .. "ocsl")
+    if not ocsl then
+        return
+    end
     Other_character_skill_list_frame_close(ocsl)
 end
 
 function Other_character_skill_list_frame_close(parent)
+    if not parent then
+        return
+    end
     local ocsl = parent:GetTopParentFrame()
     ui.DestroyFrame(ocsl:GetName())
-    Other_character_skill_list_char_report_close()
+    -- 캐릭터 상세 창(…ocsl_report)도 같이 닫는다. 전에는 인수 없이 불러 여기서도 nil 을 찔렀다
+    Other_character_skill_list_char_report_close(ui.GetFrame(addon_name_lower .. "ocsl_report"))
 end
 
 function Other_character_skill_list_char_report_close(parent, ctrl, str, num)
+    if not parent then
+        return
+    end
     local report = parent:GetTopParentFrame()
     ui.DestroyFrame(report:GetName())
 end
@@ -16768,13 +18219,19 @@ function indun_list_viewer_on_init()
         Indun_list_viewer_save_current_char_counts()
     end
     if g.settings.indun_list_viewer.use == 0 then
-        if _G["indun_list_viewer_title_frame_open"] == _G["Indun_list_viewer_title_frame_open"] then
+        -- v1.3.0(yomae_menu v1.1.5 에서): 전에는 `_G[소문자 이름] == _G[대문자 이름]` 으로 "우리가 넣은 별칭인가" 를 봤다. 에러 가드가
+        --   대문자 이름을 래퍼로 바꾸면 그 뒤로는 늘 다르다고 나와 별칭을 못 지운다(재귀는 아니다 — 지우기만 안 된다).
+        --   → 넣은 함수 값을 g 에 적어 두고 그것과 비교한다(다른 애드온이 같은 이름을 쓰면 건드리지 않는다)
+        local alias = _G["indun_list_viewer_title_frame_open"]
+        if alias ~= nil and (alias == g.ilv_alias or alias == _G["Indun_list_viewer_title_frame_open"]) then
             _G["indun_list_viewer_title_frame_open"] = nil
+            g.ilv_alias = nil
         end
     else
         if type(_G["Indun_list_viewer_title_frame_open"]) == "function" then
             if type(_G["indun_list_viewer_title_frame_open"]) ~= "function" then
-                _G["indun_list_viewer_title_frame_open"] = _G["Indun_list_viewer_title_frame_open"]
+                g.ilv_alias = _G["Indun_list_viewer_title_frame_open"]
+                _G["indun_list_viewer_title_frame_open"] = g.ilv_alias
             end
         end
     end
@@ -17309,10 +18766,16 @@ end
 
 function Indun_list_viewer_ESCAPE_PRESSED()
     local indun_list_viewer = ui.GetFrame(addon_name_lower .. "indun_list_viewer")
+    if not indun_list_viewer then
+        return
+    end
     Indun_list_viewer_close(indun_list_viewer)
 end
 
 function Indun_list_viewer_close(parent, ctrl, str, num)
+    if not parent then
+        return
+    end
     local indun_list_viewer = parent:GetTopParentFrame()
     ui.DestroyFrame(indun_list_viewer:GetName())
     if num == 1 then
@@ -17508,7 +18971,9 @@ function Indun_list_viewer_job_slot(indun_list_viewer, data, y)
         end
     end
     local tooltip_text = "{ol}" .. table.concat(tooltip_parts, "{nl}")
-    if g.login_name == pc_name then
+    -- 2026-12-15 UI 패치: 새 클라에는 대표 직업 고르기(STATUS_OPEN_CLASS_DROPLIST · STATUS_SELET_REPRESENTATION_CLASS)가 없다 → 우클릭을 달지 않는다
+    -- the representative-class picker is gone from the new client; no right-click then
+    if g.login_name == pc_name and type(_G["STATUS_OPEN_CLASS_DROPLIST"]) == "function" then
         local r_click_text = (g.lang == "Japanese") and "右クリック: 表示アイコン選択" or
                                  "Right-click: Select Display Icon"
         tooltip_text = tooltip_text .. "{nl} {nl}" .. r_click_text
@@ -18365,10 +19830,57 @@ function goddess_icor_manager_on_init()
         Goddess_icor_manager_frame_init()
     end
     g.addon:RegisterMsg("ESCAPE_PRESSED", "Goddess_icor_manager_list_close")
+    -- 2026-12-15 UI 패치: 새 클라에서는 게임의 각인 창을 **건드리지 않는다**(아래 Goddess_icor_manager_new_ui 의 설명).
+    --   · `_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC` 통째 대체를 걸지 않는다 — 걸면 게임의 [저장] 확인이 우리 옛 코드로 가서 먹통이 된다
+    --   · GODDESS_EQUIP_MANAGER_OPEN 뒤의 "창 되돌리기"(1270x900 으로 키우고 컨트롤을 옮김)를 걸지 않는다
+    --   · 대신 저장이 끝났을 때(ON_SUCCESS_RANDOMOPTION_ENGRAVE_ICOR, 원본 먼저) 우리 목록을 다시 그린다
+    if Goddess_icor_manager_new_ui() then
+        g.setup_hook_and_event(g.addon, "ON_SUCCESS_RANDOMOPTION_ENGRAVE_ICOR", "Goddess_icor_manager_on_engrave_saved", true)
+        return
+    end
     g.setup_hook(Goddess_icor_manager__GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC,
         "_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC")
     g.setup_hook_and_event(g.addon, "GODDESS_EQUIP_MANAGER_OPEN", "Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN",
         true)
+end
+
+-- 2026-12-15 UI 패치(rev 417421~): 각인 탭이 통째로 새로 만들어졌다(상태는 클라 파일의 local 표라 밖에서 끼워 넣을 수 없다).
+--   새 클라에서는 게임의 장비 관리 창을 키우거나 옮기지 않고, 각인 저장 요청을 대체하지 않는다.
+--   목록 · 한 부위 부여(E 버튼) · 세트 적용은 서버 요청(ICOR_PRESET_ENGRAVE_APPLY)으로, "각인 저장" 은 게임의 각인 탭을 연다
+-- new client: the engrave tab was rebuilt; we no longer reshape the game's window or replace its save request
+function Goddess_icor_manager_new_ui()
+    return type(_G["GODDESS_MGR_ENGRAVE_REFRESH"]) == "function"
+end
+
+-- 훅: 각인 저장이 끝났을 때(원본 먼저) — 우리 목록이 떠 있으면 다시 그린다 / redraw our list after a save
+function Goddess_icor_manager_on_engrave_saved()
+    local gim = ui.GetFrame(addon_name_lower .. "gim")
+    if gim and gim:IsVisible() == 1 then
+        local page = gim:GetUserIValue("PAGE")
+        if page == 0 then
+            page = 1
+        end
+        Goddess_icor_manager_list_init(nil, nil, nil, page)
+    end
+end
+
+-- 새 클라의 "각인 저장": 게임 장비 관리 창의 각인 탭(main_tab 1)을 연다 / open the game's engrave tab
+function Goddess_icor_manager_open_engrave_tab()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not goddess_equip_manager then
+        return
+    end
+    local was_open = goddess_equip_manager:IsVisible() == 1
+    if not was_open then
+        goddess_equip_manager:ShowWindow(1)
+    end
+    local main_tab = GET_CHILD_RECURSIVELY(goddess_equip_manager, "main_tab")
+    if main_tab then
+        AUTO_CAST(main_tab)
+        main_tab:SelectTab(1)
+    end
+    CLEAR_GODDESS_EQUIP_MANAGER(goddess_equip_manager)
+    TOGGLE_GODDESS_EQUIP_MANAGER_TAB(goddess_equip_manager, 1)
 end
 
 function Goddess_icor_manager_frame_init()
@@ -18378,7 +19890,8 @@ function Goddess_icor_manager_frame_init()
     if g.settings.goddess_icor_manager.use == 0 then
         return
     end
-    local icor_pic = inventory:CreateOrGetControl("picture", "icor_pic", 440, 345, 30, 30)
+    local icor_pic_x, icor_pic_y = g.inv_btn_xy("icor_pic", 440, 345)
+    local icor_pic = inventory:CreateOrGetControl("picture", "icor_pic", icor_pic_x, icor_pic_y, 30, 30)
     AUTO_CAST(icor_pic) -- 11201008
     local icor_cls = GetClassByType("Item", 11201008)
     icor_pic:SetImage(icor_cls.Icon)
@@ -18657,18 +20170,25 @@ function Goddess_icor_manager_equip_gbox_init(gim)
         local level = info.GetLevel(session.GetMyHandle())
         local setting_num = level * 30
         local setting_num2 = level * 15
-        local child_title = GET_CHILD(child_frame, "title", "ui::CRichText"):GetText()
-        local titletext = status_gb:CreateOrGetControl("richtext", "titletext" .. i, 10, i * 30 - 20)
-        titletext:SetText("{ol}" .. child_title)
-        titletext:AdjustFontSizeByWidth(230)
-        local child_stat = GET_CHILD(child_frame, "stat", "ui::CRichText"):GetText()
-        local stattext = status_gb:CreateOrGetControl("richtext", "stattext" .. i, 240, i * 30 - 20)
-        if i <= 4 or (i >= 9 and i <= 13) then
-            stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num .. ")")
-        elseif i >= 5 and i <= 8 then
-            stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num2 .. ")")
-        elseif i >= 14 then
-            stattext:SetText("{ol}" .. child_stat)
+        -- 2026-12-15 UI 패치: F1 창이 다시 만들어져 이 줄(title · stat)이 없을 수 있다 → 없는 줄은 건너뛴다
+        local title_ctrl = child_frame and GET_CHILD(child_frame, "title", "ui::CRichText")
+        local stat_ctrl = child_frame and GET_CHILD(child_frame, "stat", "ui::CRichText")
+        if title_ctrl and stat_ctrl then
+            local child_title = title_ctrl:GetText()
+            local titletext = status_gb:CreateOrGetControl("richtext", "titletext" .. i, 10, i * 30 - 20)
+            titletext:SetText("{ol}" .. child_title)
+            titletext:AdjustFontSizeByWidth(230)
+            local child_stat = stat_ctrl:GetText()
+            local stattext = status_gb:CreateOrGetControl("richtext", "stattext" .. i, 240, i * 30 - 20)
+            if i <= 4 or (i >= 9 and i <= 13) then
+                stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num .. ")")
+            elseif i >= 5 and i <= 8 then
+                stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num2 .. ")")
+            elseif i >= 14 then
+                stattext:SetText("{ol}" .. child_stat)
+            end
+        else
+            g.patch_skip("Goddess_icor_manager", "status 창의 " .. status_str .. " 줄")
         end
     end
     local inventory = ui.GetFrame("inventory")
@@ -18676,6 +20196,20 @@ function Goddess_icor_manager_equip_gbox_init(gim)
 end
 
 function Goddess_icor_manager_list_close(frame)
+    -- 새 클라: ESC 메시지마다 불린다. 우리 목록 창이 없으면 아무것도 안 하고, 있으면 그것만 닫는다
+    -- (게임 창의 레이어 · 표시는 우리가 바꾸지 않았으니 되돌릴 것도 없다. 전에는 ESC 마다 F1 창과 장비 관리 창을 숨겼다)
+    if Goddess_icor_manager_new_ui() then
+        local gim_frame = ui.GetFrame(addon_name_lower .. "gim")
+        if not gim_frame then
+            return
+        end
+        local inv = ui.GetFrame("inventory")
+        if inv then
+            inv:SetLayerLevel(95) -- 무기 바꾸기 걸음이 122 로 올려 둔 것
+        end
+        ui.DestroyFrame(addon_name_lower .. "gim")
+        return
+    end
     local status = ui.GetFrame("status")
     status:ShowWindow(0)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
@@ -18833,18 +20367,21 @@ function Goddess_icor_manager_swap_weapon()
     local inventory = ui.GetFrame("inventory")
     inventory:ShowWindow(1)
     local gim = ui.GetFrame(addon_name_lower .. "gim")
-    local RH = GET_CHILD_RECURSIVELY(inventory, "RH")
-    local LH = GET_CHILD_RECURSIVELY(inventory, "LH")
-    local RH_SUB = GET_CHILD_RECURSIVELY(inventory, "RH_SUB")
-    local LH_SUB = GET_CHILD_RECURSIVELY(inventory, "LH_SUB")
+    local RH = g.equip_slot("RH")
+    local LH = g.equip_slot("LH")
+    local RH_SUB = g.equip_slot("RH_SUB")
+    local LH_SUB = g.equip_slot("LH_SUB")
     local function goddess_icor_manager_swap_guid(slot_name, bool)
-        local icon = slot_name:GetIcon()
+        local icon = slot_name and slot_name:GetIcon()
         if bool then
             if icon then
                 return true
             else
                 return nil
             end
+        end
+        if not icon then
+            return nil
         end
         local icon_info = icon:GetInfo()
         local icon_guid = icon_info:GetIESID()
@@ -18956,6 +20493,15 @@ function Goddess_icor_manager_swap_weapon_run(ctrl)
 end
 
 function Goddess_icor_manager_icor_save_open(parent, ctrl)
+    -- 새 클라: 우리 창 안의 저장 화면은 만들 수 없다(각인 탭의 상태가 클라 파일 local) → 게임의 각인 탭을 연다
+    -- new client: the in-list save panel cannot be built any more; open the game's engrave tab instead
+    if Goddess_icor_manager_new_ui() then
+        local ok, err = pcall(Goddess_icor_manager_open_engrave_tab)
+        if not ok then
+            g.log_to_file("[gim] engrave tab open FAILED: " .. tostring(err))
+        end
+        return
+    end
     parent:ShowWindow(0)
     local inputstring = ui.GetFrame("inputstring")
     AUTO_CAST(inputstring)
@@ -19390,8 +20936,11 @@ function Goddess_icor_manager_set_change_action(ctrl_key, spot_names, step)
         Goddess_icor_manager_set_change(nil, nil, nil, ctrl_key, step)
         return
     end
+    -- 옛 클라에서는 장비 관리 창을 띄운 채 요청했다. 새 클라에서는 띄우지 않는다(띄우면 강화 탭으로 열려 목록 창 뒤에 남는다)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
-    goddess_equip_manager:ShowWindow(1)
+    if goddess_equip_manager and not Goddess_icor_manager_new_ui() then
+        goddess_equip_manager:ShowWindow(1)
+    end
     local spot_name = string.match(spot_names, "^:::([A-Z0-9_]+)")
     if spot_name then
         spot_names = string.gsub(spot_names, "^:::" .. spot_name, "", 1)
@@ -19466,13 +21015,38 @@ end
 
 function Goddess_icor_manager_equip_button(parent, ctrl, slot_index_str, page_index)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    local target_slot_index = tonumber(slot_index_str)
+    -- 새 클라: 부위 체크 줄(rand_slot_<부위>)과 GODDESS_MGR_RANDOMOPTION_APPLY_OPEN 이 없다 →
+    --   세트 적용(Goddess_icor_manager_set_change_action)과 같은 방식으로 착용 장비의 guid 로 바로 요청한다.
+    --   요청 꼴은 게임의 _GODDESS_MGR_RANDOMOPTION_APPLY_EXEC 와 같다: 아이템 1개 + 인수(부위, 프리셋 번호)
+    if Goddess_icor_manager_new_ui() then
+        local slot_info = g.gim_slot_list[target_slot_index]
+        local tgt_item = slot_info and session.GetEquipItemBySpot(item.GetEquipSpotNum(slot_info.slot_name))
+        local guid = tgt_item and tgt_item:GetIESID()
+        if not guid or guid == "None" or guid == "0" then
+            ui.SysMsg(ClMsg("NoSelectedItem"))
+            return
+        end
+        if tgt_item.isLockState == true then
+            ui.SysMsg(ClMsg("MaterialItemIsLock"))
+            return
+        end
+        session.ResetItemList()
+        session.AddItemID(guid, 1)
+        local args = NewStringList()
+        args:Add(slot_info.slot_name)
+        args:Add(page_index)
+        item.DialogTransaction("ICOR_PRESET_ENGRAVE_APPLY", session.GetItemIDList(), "", args)
+        local cur_page = ctrl:GetUserIValue("PAGE")
+        ReserveScript(string.format("Goddess_icor_manager_list_init(nil,nil,nil, %d)", cur_page), g.gim_settings.delay or 0.5)
+        return
+    end
     if not goddess_equip_manager then
         return
     end
     goddess_equip_manager:ShowWindow(1)
     GODDESS_MGR_RANDOMOPTION_APPLY_OPEN(goddess_equip_manager)
     session.ResetItemList()
-    local target_slot_index = tonumber(slot_index_str)
     local arg_list = NewStringList()
     local apply_cnt = 0
     for i = 1, #g.gim_slot_list do
@@ -19514,6 +21088,10 @@ function Goddess_icor_manager_equip_button(parent, ctrl, slot_index_str, page_in
 end
 
 function Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN(my_frame, my_msg)
+    -- 새 클라에서는 게임 창을 바꾸지 않으므로 되돌릴 것이 없다(훅도 걸지 않지만, 불려도 아무것도 안 하게 여기서도 막는다)
+    if Goddess_icor_manager_new_ui() then
+        return
+    end
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     goddess_equip_manager:Resize(1270, 900)
     goddess_equip_manager:SetGravity(ui.LEFT, ui.CENTER_VERT)
@@ -19558,6 +21136,20 @@ function Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN(my_frame, my_msg)
 end
 
 function Goddess_icor_manager__GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC()
+    -- 새 클라에서는 이 대체를 걸지 않는다. 그래도 불렸다면 게임 원본으로 넘긴다
+    if Goddess_icor_manager_new_ui() then
+        local orig = g.FUNCS and g.FUNCS["_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC"]
+        -- 함수 동일 비교로 "원본이 우리 자신인가" 를 보지 않는다(가드가 전역 이름을 래퍼로 바꾼다) → 다시 들어오면 끊는다
+        if type(orig) == "function" and not g.gim_engrave_busy then
+            g.gim_engrave_busy = true
+            local ok, err = pcall(orig)
+            g.gim_engrave_busy = nil
+            if not ok then
+                error(err, 0)
+            end
+        end
+        return
+    end
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     if not goddess_equip_manager then
         return
@@ -20599,16 +22191,30 @@ function Sub_slotset_SET_QUEST_CTRL_TEXT(my_frame, my_msg)
     end
     nametxt:SetText(font .. color .. quest_ies.Name)
     leveltxt:SetText(color .. "Lv " .. quest_ies.Level)]]
-    local rect = leveltxt:GetMargin()
-    leveltxt:SetMargin(rect.left - 10, rect.top, rect.right, rect.bottom)
+    -- 2026-12-15 UI 패치: 퀘스트 창(F5)이 "퀘스트 일지" 로 다시 만들어졌다.
+    --   옛 줄(quest_list_oneline, 레벨이 왼쪽)에서는 레벨 글자를 10px 밀고 그 옆(78,5)에 귀환 아이콘 칸을 놓았다.
+    --   새 줄은 ① 목록 줄 quest_list_oneline(440x48: 퀘스트 표시 13,13 · 이름 43~ · 레벨은 오른쪽 끝)
+    --            ② 추적 줄 quest_index_row(작은 줄 — questmark 가 없다. v1.1.5 로그의 "local 'questmark'" nil 에러가 이 줄)
+    --   → 추적 줄은 건너뛰고, 목록 줄에서는 레벨을 건드리지 않고 퀘스트 표시 아래 왼쪽 구석(2,27)에 칸을 놓는다
     local questmark = GET_CHILD(quest_ctrl, "questmark")
-    AUTO_CAST(questmark)
-    local image_name = questmark:GetImageName()
+    if not leveltxt or not questmark then
+        return
+    end
+    local new_journal = type(_G["QUEST_JOURNAL_ROW_HOVER"]) == "function"
+    if not new_journal then
+        local rect = leveltxt:GetMargin()
+        leveltxt:SetMargin(rect.left - 10, rect.top, rect.right, rect.bottom)
+    end
     local result = SCR_QUEST_CHECK_C(GetMyPCObject(), quest_ies.ClassName)
     if (result == 'POSSIBLE' and quest_ies.POSSI_WARP == 'YES') or
         (result == 'PROGRESS' and quest_ies.PROG_WARP == 'YES') or
         (result == 'SUCCESS' and quest_ies.SUCC_WARP == 'YES') then
-        local slot = quest_ctrl:CreateOrGetControl("slot", "slot", 78, 5, 20, 20)
+        local slot
+        if new_journal then
+            slot = quest_ctrl:CreateOrGetControl("slot", "slot", 2, 27, 20, 20)
+        else
+            slot = quest_ctrl:CreateOrGetControl("slot", "slot", 78, 5, 20, 20)
+        end
         AUTO_CAST(slot)
         slot:EnablePop(1)
         slot:EnableDrop(0)
@@ -23226,25 +24832,54 @@ function No_check_inventory_frame_init()
             end
         end
     end
+    if not inventory then
+        return
+    end
     local searchSkin = GET_CHILD_RECURSIVELY(inventory, "searchSkin")
+    local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
+    -- 2026-12-15 UI 패치: 새 인벤의 검색 줄은 자물쇠 · 검색칸(423) · 정리 · 필터로 꽉 차 있고 오른쪽 정렬이다.
+    --   옛 방식(검색칸을 284 로 줄이고 SetMargin 으로 밀어 그 옆에 버튼, 꺼져 있으면 317 로 되돌림)은 새 줄을 깨뜨린다
+    --   — 기능을 꺼 둔 사람의 검색 줄까지. → 새 인벤에서는 검색칸을 건드리지 않고 버튼을 제목 줄에 놓는다
+    -- new inventory: never resize the search box (even with the feature off); the button goes to the title row
+    local fixed_inv = g.inv_is_fixed()
+    if fixed_inv then
+        if searchGbox then
+            DESTROY_CHILD_BYNAME(searchGbox, "btn")
+        end
+        if g.settings.no_check.use ~= 1 then
+            DESTROY_CHILD_BYNAME(inventory, "no_check_btn")
+            g.inv_title_layout_later()
+            return
+        end
+    elseif not searchSkin or not searchGbox then
+        g.patch_skip("No_check", "inventory searchSkin/searchGbox")
+        return
+    end
     if g.settings.no_check.use == 1 then -- !
-        local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
-        local btn = searchGbox:CreateOrGetControl("button", "btn", 160, -3, 35, 38)
+        local btn
+        if fixed_inv then
+            local nc_x, nc_y = g.inv_btn_xy("no_check_btn", 482, 7)
+            btn = inventory:CreateOrGetControl("button", "no_check_btn", nc_x, nc_y, 30, 30)
+        else
+            btn = searchGbox:CreateOrGetControl("button", "btn", 160, -3, 35, 38)
+        end
         AUTO_CAST(btn)
-        searchSkin:Resize(284, 30)
-        searchSkin:SetMargin(38, 0, 0, 5)
+        if not fixed_inv then
+            searchSkin:Resize(284, 30)
+            searchSkin:SetMargin(38, 0, 0, 5)
+        end
         btn:SetSkinName("test_pvp_btn")
-        local tool_tip = g.lang == "Japanese" and
-                             "{ol}[No Check]{nl}左クリック: アイテム連続フレーム表示{nl}右クリック: ゴミ箱フレーム表示" or
-                             "{ol}[No Check]{nl}Left Click: Item continuous frame display{nl}Right Click: Trash frame display"
+        local tool_tip = Indun_panel_entry_t(
+            "{ol}[No Check]{nl}좌클릭: 아이템 연속 사용 창{nl}우클릭: 휴지통 창",
+            "{ol}[No Check]{nl}左クリック: アイテム連続フレーム表示{nl}右クリック: ゴミ箱フレーム表示",
+            "{ol}[No Check]{nl}Left Click: Item continuous frame display{nl}Right Click: Trash frame display")
         btn:SetTextTooltip(tool_tip)
-        btn:SetText("{img equipment_info_btn_mark2 32 32}")
+        btn:SetText(fixed_inv and "{img equipment_info_btn_mark2 26 26}" or "{img equipment_info_btn_mark2 32 32}")
         btn:SetEventScript(ui.LBUTTONUP, "No_check_continuous_use_frame")
         btn:SetEventScript(ui.RBUTTONUP, "No_check_delete_item_frame")
     else
         searchSkin:Resize(317, 30)
         searchSkin:SetMargin(5, 0, 0, 5)
-        local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
         DESTROY_CHILD_BYNAME(searchGbox, "btn")
     end
 end
@@ -23565,7 +25200,9 @@ function No_check_BEFORE_APPLIED_YESSCP_OPEN_BASIC_MSG(my_frame, my_msg)
         end
         local inventory = ui.GetFrame("inventory")
         inventory:SetUserValue("REQ_USE_ITEM_GUID", inv_item:GetIESID())
-        REQUEST_SUMMON_BOSS_TX()
+        -- 2026-12-15 UI 패치: 새 원본은 REQUEST_SUMMON_BOSS_TX(itemGuid) — guid 를 넘기지 않으면 아무것도 안 쓴다
+        --   (옛 원본은 인수가 없고 위 UserValue 를 읽는다 → 둘 다 해 두면 양쪽에서 돈다)
+        REQUEST_SUMMON_BOSS_TX(inv_item:GetIESID())
     else
         g.FUNCS["BEFORE_APPLIED_YESSCP_OPEN_BASIC_MSG"](inv_item)
     end
@@ -23574,6 +25211,11 @@ end
 function No_check_CARD_SLOT_EQUIP(my_frame, my_msg)
     local slot, item, group_name_str = g.get_event_args(my_msg)
     if g.settings.no_check.use == 1 then
+        -- 새 원본(rev 417421)의 첫 검사: 카드첩이 "work" 모드면 장착하지 않는다 / mirror the new guard
+        local card_frame = slot and slot:GetTopParentFrame()
+        if card_frame and card_frame:GetUserValue("F1_CARD_MODE") == "work" then
+            return
+        end
         local item_obj = GetIES(item:GetObject())
         if item_obj.GroupName == "Card" then
             local slot_index = CARD_SLOT_GET_SLOT_INDEX(group_name_str, slot:GetSlotIndex())
@@ -23642,13 +25284,15 @@ function No_check_GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(my_frame, my_msg)
             local price = gem_numarg1 * 100
             local clmsg = 'None'
             local msg_cls_name = ''
-            if TryGetProp(gem_cls, 'GemType', 'None') == 'Gem_High_Color' then
+            -- 새 원본(rev 417421)은 에테르 젬을 GroupName 으로, 옵션 수를 MAX_RANDOM_OPTION_COUNT 로 본다(옛 원본: GemType · 4)
+            if TryGetProp(gem_cls, 'GemType', 'None') == 'Gem_High_Color' or
+                TryGetProp(gem_cls, 'GroupName', 'None') == 'Gem_High_Color' then
                 _GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(index)
             else
                 local pc = GetMyPCObject()
                 local is_gem_remove_care = IS_GEM_EXTRACT_FREE_CHECK(pc)
                 local free_gem = nil
-                for optionIdx = 1, 4 do
+                for optionIdx = 1, tonumber(_G["MAX_RANDOM_OPTION_COUNT"]) or 4 do
                     free_gem = GET_GEM_PROPERTY_TEXT(item_obj, optionIdx, index)
                     if free_gem then
                         _GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(index)
@@ -23760,10 +25404,15 @@ function No_check_BEFORE_APPLIED_NON_EQUIP_ITEM_OPEN(my_frame, my_msg)
         end
         inventory:SetUserValue("REQ_USE_ITEM_GUID", inv_item:GetIESID())
         if item_obj.Script == 'SCR_SUMMON_MONSTER_FROM_CARDBOOK' then
-            REQUEST_SUMMON_BOSS_TX()
+            REQUEST_SUMMON_BOSS_TX(inv_item:GetIESID())
         elseif item_obj.Script == 'SCR_QUEST_CLEAR_LEGEND_CARD_LIFT' then
             local textmsg = string.format("[ %s ]{nl}%s", item_obj.Name, ScpArgMsg("Use_Item_LegendCard_Slot_Open2"))
-            ui.MsgBox_NonNested(textmsg, item_obj.Name, "REQUEST_SUMMON_BOSS_TX", "None")
+            -- 새 원본과 같은 꼴: INV_ITEM_YES_SCP 가 "REQUEST_SUMMON_BOSS_TX('<guid>')" 를 만든다(옛 클라에는 없다 → 이름만)
+            local yes_scp = "REQUEST_SUMMON_BOSS_TX"
+            if type(_G["INV_ITEM_YES_SCP"]) == "function" then
+                yes_scp = INV_ITEM_YES_SCP("REQUEST_SUMMON_BOSS_TX", inv_item)
+            end
+            ui.MsgBox_NonNested(textmsg, item_obj.Name, yes_scp, "None")
             return
         end
     else
@@ -26019,6 +27668,156 @@ function My_buffs_control_load_settings()
     end
 end
 
+-- ============================================================
+-- 2026-12-15 UI 패치(rev 417421) — 새 클라의 내 버프 줄 (yomae_menu v1.1.5 의 방식을 옮김)
+--   옛 BUFF_ON_MSG: 메시지 하나에 버프 하나를 넣고 뺀다(COMMON_BUFF_MSG ADD/REMOVE) → 우리는 훅 뒤에서 숨길 버프를 REMOVE 했다.
+--   새 BUFF_ON_MSG(addon.ipf/buff/buff.lua:880): 메시지마다 **세 줄을 전부 다시 그린다**(info.GetBuffIndexed 로 훑어
+--     SHOW_PERSONAL_BUFF). 옛 방식대로 하나만 REMOVE 하면 다음 메시지에서 숨긴 버프가 전부 되살아난다.
+--   새 방식: 원본이 버프마다 묻는 BUFF_CHECK_SEPARATELIST(true = 이 줄에 안 그린다)에 얹는다.
+--     · My_buffs_control_buff_on_msg_redraw 가 BUFF_ON_MSG 자리에 들어가 **원본을 그대로 부르되**, 부르는 동안만
+--       g.mbc_filtering 을 세운다 → My_buffs_control_check_separatelist 가 숨길 버프에 true 를 돌려준다
+--     · 버프 함수를 우리가 다시 부르지 않는다(방송 · REMOVE · 훑기 없음) → 재귀 고리가 생길 자리가 없다
+--     · 🔴 걸었는지는 전역 이름이 아니라 **우리가 건 함수 값**(g.mbc_*_installed)과 비교한다. 다른 것이 걸려 있으면
+--       그것을 원본으로 다시 걸되, 그때 생길 수 있는 고리(우리 → 그 래퍼 → 우리)는 재진입 깃발이 끊는다
+--     · 다시 맞추기(설정을 바꿨을 때 등) = 원본을 "GAME_START" 로 한 번 부른다(원본의 전체 다시 그리기 경로)
+--   옛 클라(BUFF_SET_HUD_SCALE 가 없다)에서는 아래를 쓰지 않고 예전 훅 방식 그대로 돈다
+-- new client: hide buffs by answering BUFF_CHECK_SEPARATELIST during the game's own full redraw
+-- ============================================================
+function My_buffs_control_redraw_mode()
+    return type(_G["BUFF_SET_HUD_SCALE"]) == "function"
+end
+
+-- 이 버프를 내 버프 줄에서 숨기는가(보이기로 한 버프만 보인다. 디버프는 늘 보인다)
+function My_buffs_control_hides(buff_id)
+    local cfg = g.my_buffs_control_settings
+    if type(cfg) ~= "table" or type(cfg.buffs) ~= "table" then
+        return false
+    end
+    if cfg.buffs[tostring(buff_id)] == 1 then
+        return false
+    end
+    local cls = GetClassByType("Buff", buff_id)
+    if not cls or cls.Group1 == "Debuff" or cls.Group1 == "Deuff" then
+        return false
+    end
+    return true
+end
+
+-- BUFF_ON_MSG 자리에 들어간다. 원본은 항상 부른다 / always runs the original; only raises the filter flag around it
+function My_buffs_control_buff_on_msg_redraw(frame, msg, arg_str, arg_num)
+    local orig = g.mbc_redraw_orig
+    if type(orig) ~= "function" then
+        return
+    end
+    -- 고리 차단: 이 함수 안에서 다시 들어왔다 → 처음 잡아 둔 게임 함수로 바로 간다
+    if g.mbc_in_redraw then
+        local first = g.mbc_redraw_first
+        if type(first) == "function" then
+            return first(frame, msg, arg_str, arg_num)
+        end
+        return
+    end
+    -- 꺼짐 · 마을이면 깃발을 세우지 않는다 = 게임 그대로
+    local on = type(g.settings) == "table" and type(g.settings.my_buffs_control) == "table" and
+                   g.settings.my_buffs_control.use == 1 and g.get_map_type() ~= "City"
+    g.mbc_in_redraw = true
+    g.mbc_filtering = on and true or nil
+    local ok, err = pcall(orig, frame, msg, arg_str, arg_num)
+    g.mbc_filtering = nil
+    g.mbc_in_redraw = nil
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- BUFF_CHECK_SEPARATELIST 자리에 들어간다. 다시 그리기 동안(g.mbc_filtering)만 숨길 버프에 true.
+-- 분리 버프창이 물을 때는 깃발이 없으므로 원래 값이다(숨긴 버프가 분리 버프창으로 가지 않는다)
+function My_buffs_control_check_separatelist(buff_id)
+    if g.mbc_check_busy then
+        local first = g.mbc_check_first
+        if type(first) == "function" then
+            return first(buff_id)
+        end
+        if buff_id == nil then
+            return
+        end
+        return ui.buff.IsBuffSeparate(buff_id) == 1
+    end
+    local orig = g.mbc_check_orig
+    local res
+    if type(orig) == "function" then
+        g.mbc_check_busy = true
+        local ok, value = pcall(orig, buff_id)
+        g.mbc_check_busy = nil
+        if not ok then
+            error(value, 0)
+        end
+        res = value
+    else
+        if buff_id == nil then
+            return
+        end
+        res = ui.buff.IsBuffSeparate(buff_id) == 1
+    end
+    if res ~= true and g.mbc_filtering == true and buff_id ~= nil and My_buffs_control_hides(buff_id) then
+        return true
+    end
+    return res
+end
+
+-- true = 새 클라이고 걸었다(또는 이미 걸려 있다)
+function My_buffs_control_redraw_install()
+    if not My_buffs_control_redraw_mode() then
+        return false
+    end
+    g.mbc_filtering = nil
+    g.mbc_in_redraw = nil
+    g.mbc_check_busy = nil
+    local cur = _G["BUFF_ON_MSG"]
+    local cur_check = _G["BUFF_CHECK_SEPARATELIST"]
+    if type(cur) ~= "function" or type(cur_check) ~= "function" then
+        g.patch_skip("My_buffs_control", "BUFF_ON_MSG / BUFF_CHECK_SEPARATELIST")
+        return false
+    end
+    if g.mbc_redraw_installed == nil or cur ~= g.mbc_redraw_installed then
+        if g.mbc_redraw_first == nil then
+            g.mbc_redraw_first = cur -- 처음 본 게임 함수 / the first game function seen
+        end
+        g.mbc_redraw_orig = cur
+        g.mbc_redraw_installed = My_buffs_control_buff_on_msg_redraw
+        _G["BUFF_ON_MSG"] = g.mbc_redraw_installed
+    end
+    if g.mbc_check_installed == nil or cur_check ~= g.mbc_check_installed then
+        if g.mbc_check_first == nil then
+            g.mbc_check_first = cur_check
+        end
+        g.mbc_check_orig = cur_check
+        g.mbc_check_installed = My_buffs_control_check_separatelist
+        _G["BUFF_CHECK_SEPARATELIST"] = g.mbc_check_installed
+    end
+    return true
+end
+
+-- 내 버프 줄 전체를 지금 설정대로 다시 그린다. false = 옛 클라(부른 쪽이 예전 처리를 한다)
+function My_buffs_control_redraw_now()
+    if not My_buffs_control_redraw_mode() then
+        return false
+    end
+    local buff_frame = ui.GetFrame("buff")
+    local fn = _G["BUFF_ON_MSG"]
+    if buff_frame and type(fn) == "function" then
+        fn(buff_frame, "GAME_START", "", 0)
+    end
+    return true
+end
+
+-- 설정창의 [HUD 편집] 버튼: 새 클라는 버프 창의 자리 · 크기를 게임 HUD 편집기가 맡는다
+function My_buffs_control_hud_editor_open()
+    if type(_G["HUD_EDITOR_OPEN"]) == "function" then
+        HUD_EDITOR_OPEN()
+    end
+end
+
 function my_buffs_control_on_init()
     if not g.my_buffs_control_settings then
         My_buffs_control_load_settings()
@@ -26036,6 +27835,17 @@ function my_buffs_control_on_init()
         My_buffs_control_save_settings()
         g.my_buffs_control_is_change = false
     end
+    -- 새 클라: 훅 · 방송 대신 다시 그리기에 얹는다(위 설명). 켜져 있을 때만 건다 — 한 번 걸면 끈 뒤에는 그냥 통과한다
+    -- new client: ride the game's redraw instead of hooking (installed only while the feature is on)
+    if My_buffs_control_redraw_mode() then
+        if g.settings.my_buffs_control.use == 1 and My_buffs_control_redraw_install() then
+            g.addon:RegisterMsg("BUFF_ADD", "My_buffs_control_BUFF_ADD")
+            -- 입장 때 게임이 이미 한 번 그렸다 → 입장 처리 밖에서 한 번 다시 그린다
+            local _nexus_addons = ui.GetFrame("_nexus_addons")
+            _nexus_addons:RunUpdateScript("My_buffs_control_delayed_init", 1.0)
+        end
+        return
+    end
     if g.get_map_type() == 'City' then
         return
     end
@@ -26052,6 +27862,10 @@ function My_buffs_control_delayed_init(_nexus_addons)
 end
 
 function My_buffs_control_common_buff_msg()
+    -- 새 클라: 게임의 전체 다시 그리기 한 번이면 끝난다(켜짐 · 꺼짐 · 마을 모두 같은 경로)
+    if My_buffs_control_redraw_now() then
+        return
+    end
     local buff_frame = ui.GetFrame("buff")
     local my_handle = session.GetMyHandle()
     local buff_count = info.GetBuffCount(my_handle)
@@ -26163,7 +27977,11 @@ function My_buffs_control_reset_ui()
     local buff = ui.GetFrame("buff")
     if buff then
         AUTO_CAST(buff)
-        buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+        -- 새 클라(HUD 편집기가 있다)에서는 꺼져 있을 때 버프 창 자리를 건드리지 않는다(게임 · 편집기 자리 그대로)
+        -- new client: with the feature off the buff frame position is left to the game / HUD editor
+        if type(_G["HUD_EDITOR_IS_MANAGED"]) ~= "function" then
+            buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+        end
         buff:RemoveChild("lock_slot")
         g.my_buffs_control_settings.lock = true
         buff:EnableHittestFrame(0)
@@ -26180,7 +27998,10 @@ function My_buffs_control_frame()
     local buff = ui.GetFrame("buff")
     AUTO_CAST(buff)
     buff:SetEventScript(ui.LBUTTONUP, "My_buffs_control_end_drag")
-    if g.get_map_type() ~= 'City' then
+    -- v1.3.0: HUD 편집기에 버프 창 자리를 저장해 두었으면 그 자리를 덮어쓰지 않는다 / never override a HUD editor position
+    if g.hud_editor_owns("buff") then
+        -- 편집기 자리를 그대로 둔다
+    elseif g.get_map_type() ~= 'City' then
         buff:SetPos(g.my_buffs_control_settings.custom_x, g.my_buffs_control_settings.custom_y)
     else
         buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
@@ -26264,11 +28085,22 @@ function My_buffs_control_setting_menu()
     AUTO_CAST(text)
     text:SetText(g.lang == "Japanese" and "{ol}{#FF0000}※街では全て表示します" or
                      "{ol}{#FF0000}※Show all in town")
+    -- 새 클라: 버프 창의 자리 · 크기는 게임 HUD 편집기에서 / new client: position and size live in the HUD editor
+    if type(_G["HUD_EDITOR_OPEN"]) == "function" then
+        local hud_btn = gbox:CreateOrGetControl('button', 'hud_btn', 145, 50, 80, 30)
+        AUTO_CAST(hud_btn)
+        hud_btn:SetText("{ol}HUD")
+        hud_btn:SetTextTooltip(Indun_panel_entry_t("{ol}게임 HUD 편집기를 엽니다(버프 창 자리 · 크기)",
+            "{ol}ゲームのHUD編集を開きます(バフ欄の位置・サイズ)", "{ol}Opens the game HUD editor (buff frame position / size)"))
+        hud_btn:SetEventScript(ui.LBUTTONUP, "My_buffs_control_hud_editor_open")
+    end
 end
 
 function My_buffs_control_original_position()
     local buff = ui.GetFrame("buff")
-    buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+    if not g.hud_editor_owns("buff") then
+        buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+    end
     g.my_buffs_control_settings.custom_x = g.my_buffs_control_settings.default_x
     g.my_buffs_control_settings.custom_y = g.my_buffs_control_settings.default_y
     My_buffs_control_save_settings()
@@ -26387,6 +28219,10 @@ function My_buffs_control_buff_toggle(frame, ctrl, str_buff_id, num)
         g.my_buffs_control_settings.buffs[str_buff_id] = nil
     end
     My_buffs_control_save_settings()
+    -- 새 클라: 바로 다시 그린다 / new client: redraw right away
+    if g.get_map_type() ~= "City" then
+        My_buffs_control_redraw_now()
+    end
 end
 
 function My_buffs_control_BUFF_ADD(frame, ctrl, str, buff_id)
@@ -27095,6 +28931,16 @@ function Separate_buff_custom_BUFF_SEPARATEDLIST_CTRLSET_CREATE(my_frame, my_msg
                 slot:AdjustFontSizeByWidth(30)
             end
         end
+        Separate_buff_custom_relayout(frame)
+    end
+end
+
+-- 2026-12-15 UI 패치: 새 클라의 CTRLSET_CREATE · CTRLSET_REMOVE 는 칸만 넣고 뺀다. 줄 맞춤 · 창 크기 · 보이기(칸 0 이면 숨김)는
+--   BUFF_SEPARATED_LIST_CHECKSIZE 가 한다(게임 메시지 경로는 끝에서 그것을 부른다). 우리가 넣고 뺀 칸도 바로 맞춘다(여러 번 불러도 같다)
+-- new client: slot layout / frame size / visibility moved to BUFF_SEPARATED_LIST_CHECKSIZE; re-run it after our own changes
+function Separate_buff_custom_relayout(frame)
+    if frame and type(_G["BUFF_SEPARATED_LIST_CHECKSIZE"]) == "function" then
+        BUFF_SEPARATED_LIST_CHECKSIZE(frame)
     end
 end
 
@@ -27109,6 +28955,7 @@ function Separate_buff_custom_BUFF_SEPARATEDLIST_CTRLSET_REMOVE(my_frame, my_msg
         if setting and setting.display == 1 then
             g.separate_buff_custom_temp_buffs[tostring(buff_id)] = false
             CTRLSET_REMOVE(frame, "buff", buff_id)
+            Separate_buff_custom_relayout(frame)
         end
     end
 end
@@ -27753,8 +29600,7 @@ function Relic_change_relicmanager_open(relic_change, slot)
     local inventory = ui.GetFrame("inventory")
     if inventory:IsVisible() == 0 then
         UI_TOGGLE_INVENTORY()
-        local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-        inventype_Tab:SelectTab(6)
+        g.inv_select_tab(6)
     end
     local relicmanager = ui.GetFrame("relicmanager")
     relicmanager:ShowWindow(1)
@@ -27826,8 +29672,7 @@ function Relic_change_end(relicmanager)
     local inventory = ui.GetFrame("inventory")
     if inventory:IsVisible() == 1 then
         UI_TOGGLE_INVENTORY()
-        local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-        inventype_Tab:SelectTab(0)
+        g.inv_select_tab(0)
     end
     ui.SysMsg("[RC]End of Operation")
 end
@@ -27890,11 +29735,26 @@ function monster_card_changer_on_init()
         Monster_card_changer_not_use()
         return
     end
+    if Monster_card_changer_parked() then
+        -- 새 클라: MCC 는 쉰다(아래 Monster_card_changer_parked 의 설명). 남아 있던 것만 치운다
+        -- new client: MCC is parked; only clean up what an older entry left behind
+        Monster_card_changer_not_use()
+        g.patch_skip("Monster_card_changer", "monstercardpreset (card presets moved into F1)")
+        return
+    end
     if g.get_map_type() == "City" then
         Monster_card_changer_inventory_frame_init()
         g.setup_hook_and_event(g.addon, "CARD_PRESET_CHANGE_NAME_EXEC",
             "Monster_card_changer_CARD_PRESET_CHANGE_NAME_EXEC", false)
     end
+end
+
+-- 2026-12-15 UI 패치(rev 417421~): 카드 프리셋이 F1 창 안(monstercardslot 의 preset 모드)으로 옮겨 가서
+--   옛 monstercardpreset 창 위에 얹던 MCC 는 성립하지 않는다 → 새 클라에서는 MCC 를 쉬게 한다(버튼 · 훅 없음, CCH 의 MCC 연동도 건너뜀).
+--   CCH 의 카드(레전드 · 여신)는 서버 요청만 써서 영향이 없다
+-- the card presets moved into F1 on the new client, so the old monstercardpreset add-on cannot work: MCC is parked
+function Monster_card_changer_parked()
+    return type(_G["MONSTERCARDSLOT_F1_SET_MODE"]) == "function"
 end
 
 function Monster_card_changer_not_use()
@@ -27906,6 +29766,13 @@ function Monster_card_changer_not_use()
     local monster_card_changer = ui.GetFrame(addon_name_lower .. "monster_card_changer")
     if monster_card_changer then
         ui.DestroyFrame(monster_card_changer:GetName())
+    end
+    if Monster_card_changer_parked() then
+        -- 🔴 새 클라에서는 아래 옛 정리를 하지 않는다. monstercardslot 의 applyBtn 은 이제 F1 카드 프리셋의 [적용]
+        --    (CARD_PRESET_APPLY_PRESET)인데, 옛 줄이 그 버튼을 MONSTERCARDPRESET_FRAME_OPEN 으로 바꿔 MCC 를 **꺼 둔 상태에서도**
+        --    게임 프리셋 적용이 먹통이 된다(yomae_menu v1.1.5 에서 찾음 — 이 함수는 꺼져 있으면 맵마다 돈다)
+        -- new client: never rebind the game's preset Apply button (the old cleanup broke it even with MCC off)
+        return
     end
     local monstercardslot = ui.GetFrame("monstercardslot")
     local applyBtn = GET_CHILD(monstercardslot, "applyBtn")
@@ -27988,6 +29855,12 @@ function Monster_card_changer_inventory_frame_init()
 end
 
 function Monster_card_changer_monstercardpreset_open(is_cc_helper)
+    if Monster_card_changer_parked() then
+        ui.SysMsg(Indun_panel_entry_t("[MCC] 게임 UI 개편 패치로 쉬는 중입니다(카드 프리셋은 F1 창에서)",
+            "[MCC] ゲームUI改編パッチにより停止中です(カードプリセットはF1画面で)",
+            "[MCC] Paused after the game UI update (card presets are in the F1 window)"))
+        return
+    end
     local monstercardpreset = ui.GetFrame('monstercardpreset')
     if monstercardpreset:IsVisible() == 1 and is_cc_helper ~= 1 then
         MONSTERCARDSLOT_CLOSE()
@@ -28205,8 +30078,7 @@ function Monster_card_changer_get_guid(monster_card_changer)
                     "{ol}{#CCCC22}[MCC]Operating. Please do not perform other operations to prevent bugs"
     imcAddOn.BroadMsg("NOTICE_Dm_Bell", msg, 2.5)
     local inventory = ui.GetFrame("inventory")
-    local inventype_Tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
-    inventype_Tab:SelectTab(4)
+    g.inv_select_tab(4)
     local inv_item_list = session.GetInvItemList()
     local guid_list = inv_item_list:GetGuidList()
     local cnt = guid_list:Count()
@@ -29253,6 +31125,41 @@ function debuff_notice_on_init()
     if g.get_map_type() ~= "City" or g.debuff_notice.highlander then
         Debuff_notice_frame_init()
     end
+    -- 2026-12-15 UI 패치: 새 클라의 대상 버프창(targetbuff)은 ADD · UPDATE · REMOVE 에서 COMMON_BUFF_MSG 를 부르지 않는다
+    --   (refreshTargetEffects 가 통째로 다시 그린다. COMMON_BUFF_MSG 는 TARGET_SET · TARGET_CLEAR 의 "CLEAR" 에서만 온다)
+    --   → 새 클라에서는 대상 버프 메시지를 직접 받는다(읽기만 한다). 옛 클라는 COMMON_BUFF_MSG 로 충분하므로 걸지 않는다(두 번 처리 방지)
+    -- new client: COMMON_BUFF_MSG no longer carries target ADD/UPDATE/REMOVE, so listen to the target messages directly
+    if Debuff_notice_new_target_ui() then
+        g.addon:RegisterMsg("TARGET_BUFF_ADD", "Debuff_notice_on_target_msg")
+        g.addon:RegisterMsg("TARGET_BUFF_UPDATE", "Debuff_notice_on_target_msg")
+        g.addon:RegisterMsg("TARGET_BUFF_REMOVE", "Debuff_notice_on_target_msg")
+    end
+end
+
+-- 새 대상 버프창인가(417421~: 창을 끌어 옮기는 함수가 생겼다) / the redesigned target buff window
+function Debuff_notice_new_target_ui()
+    return type(_G["TARGETBUFF_ON_MOVE_START"]) == "function"
+end
+
+-- 대상 버프 메시지(argNum = 버프 번호, argStr = 버프 인덱스) → COMMON_BUFF_MSG 와 같은 처리
+-- target buff message -> the same handling as COMMON_BUFF_MSG
+function Debuff_notice_on_target_msg(frame, msg, arg_str, arg_num)
+    local kind = ({
+        TARGET_BUFF_ADD = "ADD",
+        TARGET_BUFF_UPDATE = "UPDATE",
+        TARGET_BUFF_REMOVE = "REMOVE"
+    })[msg]
+    if not kind or not g.debuff_notice or g.settings.debuff_notice.use == 0 then
+        return
+    end
+    if g.get_map_type() == "City" and not g.debuff_notice.highlander then
+        return
+    end
+    local handle = session.GetTargetHandle()
+    if not handle or handle == 0 then
+        return
+    end
+    Debuff_notice_handle(kind, arg_num, handle, tonumber(arg_str) or 0)
 end
 
 function Debuff_notice_COMMON_BUFF_MSG(my_frame, my_msg)
@@ -29263,6 +31170,10 @@ function Debuff_notice_COMMON_BUFF_MSG(my_frame, my_msg)
         return
     end
     local frame, msg, buff_id, handle, buff_ui, buff_index = g.get_event_args(my_msg)
+    Debuff_notice_handle(msg, buff_id, handle, buff_index)
+end
+
+function Debuff_notice_handle(msg, buff_id, handle, buff_index)
     local debuff_notice = ui.GetFrame(addon_name_lower .. "debuff_notice")
     if not debuff_notice then
         return
@@ -29689,7 +31600,8 @@ function Aethergem_manager_frame_init()
     local inventory = ui.GetFrame('inventory')
     local item_cls = GetClassByType('Item', 850006)
     local icon_img = GET_ITEM_ICON_IMAGE(item_cls, 'Icon')
-    local btn_pic = inventory:CreateOrGetControl('picture', "btn_pic", 470, 345, 30, 30)
+    local btn_pic_x, btn_pic_y = g.inv_btn_xy("btn_pic", 470, 345)
+    local btn_pic = inventory:CreateOrGetControl('picture', "btn_pic", btn_pic_x, btn_pic_y, 30, 30)
     AUTO_CAST(btn_pic)
     btn_pic:SetImage(icon_img)
     btn_pic:SetEnableStretch(1)
@@ -30042,8 +31954,8 @@ function Aethergem_manager_operation(inventory, btn_pic)
     local count = 0
     local is_equip = true
     for _, slot_name in ipairs(equips) do
-        local equip_slot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-        local icon = equip_slot:GetIcon()
+        local equip_slot = g.equip_slot(slot_name)
+        local icon = equip_slot and equip_slot:GetIcon()
         if icon then
             local icon_info = icon:GetInfo()
             local guid = icon_info:GetIESID()
@@ -30130,19 +32042,20 @@ function Job_change_helper_frame_init()
     end
     local inventory = ui.GetFrame('inventory')
     DO_WEAPON_SLOT_CHANGE(inventory, 1)
-    local toggle = inventory:CreateOrGetControl("button", "job_change_helper_toggle", 388, 345, 25, 30)
+    local toggle_x, toggle_y = g.inv_btn_xy("job_change_helper_toggle", 388, 345)
+    local toggle = inventory:CreateOrGetControl("button", "job_change_helper_toggle", toggle_x, toggle_y, 25, 30)
     AUTO_CAST(toggle)
     if not g.job_change_helper_mode then
         toggle:SetSkinName("test_red_button")
         toggle:Resize(30, 30)
-        toggle:SetPos(388, 345)
+        toggle:SetPos(toggle_x, toggle_y)
         toggle:SetText("{img equipment_info_btn_mark2 30 25}")
         toggle:SetEventScript(ui.LBUTTONUP, "Job_change_helper_unequip")
         toggle:SetTextTooltip(g.lang == "Japanese" and "{ol}装備を全部外します" or "{ol}Remove all equipment")
     else
         toggle:SetSkinName("baseyellow_btn")
         toggle:Resize(35, 35)
-        toggle:SetPos(388, 342)
+        toggle:SetPos(toggle_x, toggle_y - 3)
         toggle:SetText("{ol}{img equipment_info_btn_mark2 30 25}")
         toggle:SetEventScript(ui.LBUTTONUP, "Job_change_helper_equip")
         toggle:SetEventScript(ui.RBUTTONUP, "Job_change_helper_modechange")
