@@ -6739,7 +6739,7 @@ function Cc_helper_save_settings()
     g.save_lua(g.cc_helper_path, g.cc_helper_settings)
 end
 
-g.cc_helper_set_count = 3
+g.cc_helper_set_count = 5 -- v1.3.1(yomae_menu v1.1.3): 3 → 5. 옛 저장의 1~3 은 그대로, 4 · 5 는 빈 세트로 생긴다
 
 -- Ensure the multi-set structure exists and keep char_data.items as a live
 -- alias to the currently selected set's items (minimizes changes elsewhere).
@@ -6762,6 +6762,16 @@ function Cc_helper_ensure_sets(char_data)
         if not char_data.sets[s].items then
             char_data.sets[s].items = {}
         end
+        if type(char_data.sets[s].cards) ~= "table" then
+            char_data.sets[s].cards = {} -- 카드첩 12칸 / card book slots
+        end
+        -- v1.1.3 §4(주인 결정 "세트별로 바꾸기 (지금 값은 모든 세트에 복사)"): "넣기를 누르면 카드도 창고로" 는 세트마다 따로다.
+        --   옛 저장에는 캐릭터 값(char_data.cardbook_put)만 있다 → 값이 없는 세트에 그 값을 복사하고,
+        --   아래에서 캐릭터 값을 지운다. 그 뒤로는 세트 값만 읽는다
+        -- per set now: a set without a value inherits the old per-character one, which is dropped right after
+        if char_data.sets[s].cardbook_put == nil then
+            char_data.sets[s].cardbook_put = char_data.cardbook_put or 0
+        end
         for _, key in ipairs(g.cc_helper_item_keys) do
             if not char_data.sets[s].items[key] then
                 char_data.sets[s].items[key] = {
@@ -6774,6 +6784,7 @@ function Cc_helper_ensure_sets(char_data)
             end
         end
     end
+    char_data.cardbook_put = nil -- v1.1.3 §4: 세트로 옮겼다 / moved into the sets above
     if not char_data.current or char_data.current < 1 or char_data.current > g.cc_helper_set_count then
         char_data.current = 1
     end
@@ -7007,7 +7018,7 @@ end
 function Cc_helper_setting_deposit()
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if not accountwarehouse or accountwarehouse:IsVisible() == 0 then
-        ui.SysMsg(g.lang == "Japanese" and "倉庫を開いてください" or "Open the warehouse first")
+        ui.SysMsg(Indun_panel_entry_t("팀 창고를 먼저 열어 주세요", "倉庫を開いてください", "Open the warehouse first"))
         return
     end
     local in_btn = GET_CHILD(accountwarehouse, "cch_in_btn")
@@ -7022,7 +7033,7 @@ end
 function Cc_helper_setting_equip()
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if not accountwarehouse or accountwarehouse:IsVisible() == 0 then
-        ui.SysMsg(g.lang == "Japanese" and "倉庫を開いてください" or "Open the warehouse first")
+        ui.SysMsg(Indun_panel_entry_t("팀 창고를 먼저 열어 주세요", "倉庫を開いてください", "Open the warehouse first"))
         return
     end
     local out_btn = GET_CHILD(accountwarehouse, "cch_out_btn")
@@ -7037,10 +7048,10 @@ end
 -- step log of CCH runs ([cch] lines in debug_log.txt); repeated ticks only when the state changes
 function Cc_helper_log(msg)
     g.cch_log_n = (g.cch_log_n or 0) + 1
-    if g.cch_log_n > 300 then
-        return -- 세션(게임 실행)마다 300줄까지 / capped per session
+    if g.cch_log_n > 600 then
+        return -- 세션(게임 실행)마다 600줄까지
     end
-    g.log_to_file("[cch] " .. tostring(msg) .. (g.cch_log_n == 300 and " (log muted for this session)" or ""))
+    g.log_to_file("[cch] " .. tostring(msg) .. (g.cch_log_n == 600 and " (log muted for this session)" or ""))
 end
 
 function Cc_helper_log_once(key, msg)
@@ -7249,18 +7260,14 @@ function Cc_helper_inventory_btn_init()
     setting:SetText("{img config_button_normal 30 30}")
     setting:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_init")
     setting:SetEventScript(ui.RBUTTONUP, "Cc_helper_toggle_settings")
-    setting:SetTextTooltip(g.lang == "Japanese" and
-                               "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替" or
-                               "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle")
+    setting:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}좌클릭: 설정{nl}우클릭: 에코 모드 전환", "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替", "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle"))
     setting:ShowWindow(1)
     local eco = setting:CreateOrGetControl("richtext", "eco", 7, 7, 30, 30)
     AUTO_CAST(eco)
     eco:SetText(g.cc_helper_settings.etc.eco == 1 and "{ol}{s10}{#FF0000}eco" or "")
     eco:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_init")
     eco:SetEventScript(ui.RBUTTONUP, "Cc_helper_toggle_settings")
-    eco:SetTextTooltip(g.lang == "Japanese" and
-                           "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替" or
-                           "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle")
+    eco:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}좌클릭: 설정{nl}우클릭: 에코 모드 전환", "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替", "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle"))
     eco:ShowWindow(1)
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if accountwarehouse:IsVisible() == 1 then
@@ -7269,8 +7276,7 @@ function Cc_helper_inventory_btn_init()
         in_btn:SetText("{img in_arrow 20 20}")
         in_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_putitem")
         in_btn:SetSkinName("test_pvp_btn")
-        in_btn:SetTextTooltip(g.lang == "Japanese" and "{ol}[CCH]{nl}装備を外して倉庫へ搬入します" or
-                                  "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse")
+        in_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}장비를 벗어 창고에 넣습니다", "{ol}[CCH]{nl}装備を外して倉庫へ搬入します", "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse"))
         in_btn:ShowWindow(1)
         local out_btn = inventory:CreateOrGetControl("button", "cch_out_btn", out_x, out_y, 30, 30)
         AUTO_CAST(out_btn)
@@ -7278,23 +7284,29 @@ function Cc_helper_inventory_btn_init()
         out_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_take_item")
         out_btn:SetEventScript(ui.RBUTTONUP, "Cc_helper_take_item_context")
         out_btn:SetSkinName("test_pvp_btn")
-        out_btn:SetTextTooltip(g.lang == "Japanese" and
-                                   "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択" or
-                                   "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set")
+        out_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}창고에서 꺼내 장착합니다{nl}좌클릭: 지금 세트 / 우클릭: 세트 선택", "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択", "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set"))
         out_btn:ShowWindow(1)
     end
 end
 
 function Cc_helper_setting_tab_create(cch_setting)
     local cur = g.cc_helper_settings[g.cid].current or 1
+    -- v1.1.3: 탭은 제목(x 110 부터)과 닫기 버튼(x 280 부터) 사이를 세트 수로 나눠 쓴다.
+    --   3개일 때는 48 간격 · 너비 46 이었고, 그대로 4개를 놓으면 마지막 탭(254~300)이 닫기 버튼과 겹친다.
+    --   4개(42 간격 · 너비 40, 끝 276)는 주인 인게임 확인에서 "set4 랑 x 버튼이 붙어 있다" 였다.
+    --   → 5개: 쓸 폭을 160 으로 줄여 닫기 버튼 앞에 12px 을 비우고, 글자를 "Set1" 대신 "1" 로 줄였다(주인 허락).
+    --     32 간격 · 너비 30 (110 · 142 · 174 · 206 · 238, 끝 268). 창 크기(310)는 그대로다 —
+    --     창을 넓히면 안쪽 컨트롤(전부 너비 290 기준 고정 좌표)의 오른쪽이 빈다
+    -- tabs share 160px between the title and the close button, leaving a 12px gap before the close button
+    local pitch = math.min(48, math.floor(160 / g.cc_helper_set_count))
     for n = 1, g.cc_helper_set_count do
-        local tab = cch_setting:CreateOrGetControl("button", "cch_set_tab_" .. n, 110 + (n - 1) * 48, 13, 46, 26)
+        local tab = cch_setting:CreateOrGetControl("button", "cch_set_tab_" .. n, 110 + (n - 1) * pitch, 13, pitch - 2, 26)
         AUTO_CAST(tab)
-        tab:SetText(string.format("{ol}Set%d", n))
+        tab:SetText(string.format("{ol}%d", n))
         tab:SetSkinName(n == cur and "test_pvp_btn" or "test_gray_button")
         tab:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_switch_set")
         tab:SetEventScriptArgNumber(ui.LBUTTONUP, n)
-        tab:SetTextTooltip(g.lang == "Japanese" and "{ol}編集するセットを選択" or "{ol}Select set to edit")
+        tab:SetTextTooltip(string.format("{ol}Set%d{nl}", n) .. Indun_panel_entry_t("편집할 세트 선택", "編集するセットを選択", "Select set to edit"))
     end
 end
 
@@ -7309,15 +7321,20 @@ function Cc_helper_setting_frame_init(frame)
     cch_setting = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. "cch_setting", 0, 0, 0, 0)
     AUTO_CAST(cch_setting)
     cch_setting:RemoveAllChild()
-    cch_setting:SetSkinName("test_frame_low")
+    cch_setting:SetSkinName("bg2")
+    cch_setting:SetAlpha(110)
+    cch_setting:SetTitleBarSkin("None")
     cch_setting:SetLayerLevel(93)
-    cch_setting:SetGravity(ui.RIGHT, ui.TOP)
-    local rect = cch_setting:GetMargin()
-    cch_setting:SetMargin(rect.left - rect.left, rect.top - rect.top + 370,
-        rect.right == 0 and rect.right + 510 or rect.right, rect.bottom)
-    cch_setting:Resize(310, 520)
+    -- v1.3.1(yomae_menu v1.0.42 에서): 오른쪽 위 고정(SetGravity RIGHT + 여백 370/510)을 없앴다 → 끌어서 옮기고 자리를 기억한다.
+    --   자리 · 높이는 내용이 다 만들어진 뒤 Cc_helper_setting_place 가 잡는다
+    -- 🔴 yomae_menu v1.0.43: SetGravity(LEFT, TOP) + SetMargin(0, 0, 0, 0) 을 부르면 창 내용이 안 나왔다.
+    --    정렬 · 여백은 건드리지 않고 EnableMove(1) + SetPos 만 한다. 새 프레임의 기본 정렬이 왼쪽 위다
+    -- no gravity or margin calls: EnableMove + SetPos only (the default alignment of a new frame is top-left)
+    cch_setting:Resize(310, 580) -- 카드첩 줄만큼 늘림. 실제 높이는 Cc_helper_cardbook_ui 가 다시 잡는다(v1.0.46: 800)
     cch_setting:SetTitleBarSkin("None")
     cch_setting:EnableHittestFrame(1)
+    cch_setting:EnableMove(1)
+    cch_setting:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_end_drag") -- 끌어 놓은 자리 저장 / remember the spot
     local title_text = cch_setting:CreateOrGetControl("richtext", "title_text", 20, 15, 50, 30)
     AUTO_CAST(title_text)
     title_text:SetText("{ol}CCH config")
@@ -7329,46 +7346,39 @@ function Cc_helper_setting_frame_init(frame)
     close:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_close")
     local gbox = cch_setting:CreateOrGetControl("groupbox", "gbox", 10, 40, 0, 0)
     AUTO_CAST(gbox)
-    gbox:SetSkinName("test_frame_midle_light")
+    gbox:SetSkinName("blackbox_op_50")
     local deposit = gbox:CreateOrGetControl("button", "cch_set_deposit", 4, 10, 54, 30)
     AUTO_CAST(deposit)
-    deposit:SetText(g.lang == "Japanese" and "{ol}収納" or "{ol}Store")
+    deposit:SetText(Indun_panel_entry_t("{ol}넣기", "{ol}収納", "{ol}Store"))
     deposit:SetSkinName("test_pvp_btn")
     deposit:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_deposit")
-    deposit:SetTextTooltip(g.lang == "Japanese" and "{ol}装備を外して倉庫へ搬入します" or
-                               "{ol}Unequip and store into the warehouse")
+    deposit:SetTextTooltip(Indun_panel_entry_t("{ol}장비를 벗어 창고에 넣습니다", "{ol}装備を外して倉庫へ搬入します", "{ol}Unequip and store into the warehouse"))
     local save_delete = gbox:CreateOrGetControl("button", "save_delete", 61, 10, 54, 30)
     AUTO_CAST(save_delete)
     save_delete:SetText("{ol}delete")
     save_delete:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_delete")
-    save_delete:SetTextTooltip(g.lang == "Japanese" and "{ol}コピー用の設定を削除します" or
-                                   "{ol}Delete settings for copying")
+    save_delete:SetTextTooltip(Indun_panel_entry_t("{ol}복사용으로 저장한 설정을 삭제합니다", "{ol}コピー用の設定を削除します", "{ol}Delete settings for copying"))
     local save = gbox:CreateOrGetControl("button", "save", 118, 10, 54, 30)
     AUTO_CAST(save)
     save:SetText("{ol}save")
     save:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_save")
-    save:SetTextTooltip(g.lang == "Japanese" and "{ol}このキャラの設定をコピー用に保存します" or
-                            "{ol}Save this character settings for copying")
+    save:SetTextTooltip(Indun_panel_entry_t("{ol}이 캐릭터의 설정을 복사용으로 저장합니다", "{ol}このキャラの設定をコピー用に保存します", "{ol}Save this character settings for copying"))
     local copy = gbox:CreateOrGetControl("button", "copy", 175, 10, 54, 30)
     AUTO_CAST(copy)
     copy:SetText("{ol}copy")
     copy:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_copy")
-    copy:SetTextTooltip(g.lang == "Japanese" and "{ol}コピー用の設定を適用します" or
-                            "{ol}Applies the settings for copying")
+    copy:SetTextTooltip(Indun_panel_entry_t("{ol}복사용으로 저장한 설정을 적용합니다", "{ol}コピー用の設定を適用します", "{ol}Applies the settings for copying"))
     local equip = gbox:CreateOrGetControl("button", "cch_set_equip", 232, 10, 54, 30)
     AUTO_CAST(equip)
-    equip:SetText(g.lang == "Japanese" and "{ol}装着" or "{ol}Equip")
+    equip:SetText(Indun_panel_entry_t("{ol}장착", "{ol}装着", "{ol}Equip"))
     equip:SetSkinName("test_pvp_btn")
     equip:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_equip")
-    equip:SetTextTooltip(g.lang == "Japanese" and "{ol}表示中のセットを装着します" or
-                             "{ol}Equip the currently shown set")
+    equip:SetTextTooltip(Indun_panel_entry_t("{ol}지금 보이는 세트를 장착합니다", "{ol}表示中のセットを装着します", "{ol}Equip the currently shown set"))
     if g.settings.monster_card_changer.use == 1 then
         local mccuse = gbox:CreateOrGetControl("checkbox", "mccuse", 10, 375, 25, 25)
         AUTO_CAST(mccuse)
-        mccuse:SetText(g.lang == "Japanese" and "{ol}MCC 連携" or "{ol}MCC Linkage")
-        mccuse:SetTextTooltip(g.lang == "Japanese" and
-                                  "{ol}チェックを入れると[Monster Card Changer]と連携します{nl}各キャラクター個別設定" or
-                                  "{ol}If checked, it will work with [Monster Card Changer]{nl}Individual Character Settings")
+        mccuse:SetText(Indun_panel_entry_t("{ol}MCC 연동", "{ol}MCC 連携", "{ol}MCC Linkage"))
+        mccuse:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 [몬스터 카드 프리셋 관리]와 연동합니다{nl}캐릭터마다 따로 설정", "{ol}チェックを入れると[Monster Card Changer]と連携します{nl}各キャラクター個別設定", "{ol}If checked, it will work with [Monster Card Changer]{nl}Individual Character Settings"))
         mccuse:SetCheck(g.cc_helper_settings[g.cid].mcc)
         mccuse:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     else
@@ -7376,10 +7386,8 @@ function Cc_helper_setting_frame_init(frame)
     end
     local agmuse = gbox:CreateOrGetControl("checkbox", "agmuse", 10, 405, 25, 25)
     AUTO_CAST(agmuse)
-    agmuse:SetText(g.lang == "Japanese" and "{ol}エーテルジェム" or "{ol}Aether Gem")
-    agmuse:SetTextTooltip(g.lang == "Japanese" and
-                              "{ol}チェックを入れるとエーテルジェムも着脱します{nl}各キャラクター個別設定" or
-                              "{ol}If checked, Aethergems will also be equipped/unequipped{nl}Individual Character Settings")
+    agmuse:SetText(Indun_panel_entry_t("{ol}에테르젬", "{ol}エーテルジェム", "{ol}Aether Gem"))
+    agmuse:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 에테르젬도 같이 끼우고 뺍니다{nl}캐릭터마다 따로 설정", "{ol}チェックを入れるとエーテルジェムも着脱します{nl}各キャラクター個別設定", "{ol}If checked, Aethergems will also be equipped/unequipped{nl}Individual Character Settings"))
     agmuse:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     agmuse:SetCheck(g.cc_helper_settings[g.cid].agm)
     local agm_on_off = gbox:CreateOrGetControl("picture", "use_toggle", agmuse:GetWidth() + 10, 405, 60, 25)
@@ -7388,25 +7396,82 @@ function Cc_helper_setting_frame_init(frame)
     agm_on_off:SetEnableStretch(1)
     agm_on_off:EnableHitTest(1)
     local tooltip_text =
-        g.lang == "Japanese" and "{ol}ONにするとエーテルジェム着脱時に確認します" or
-            "{ol}If ON, confirmation will be required{nl}when equipping/unequipping Aethergems"
+        Indun_panel_entry_t("{ol}켜면 에테르젬을 끼우고 뺄 때 확인합니다", "{ol}ONにするとエーテルジェム着脱時に確認します", "{ol}If ON, confirmation will be required{nl}when equipping/unequipping Aethergems")
     agm_on_off:SetTextTooltip(tooltip_text)
     agm_on_off:SetEventScript(ui.LBUTTONUP, "Cc_helper_toggle_settings")
     local all_agm = gbox:CreateOrGetControl("checkbox", "all_agm", 10, 435, 25, 25)
     AUTO_CAST(all_agm)
-    all_agm:SetText(g.lang == "Japanese" and "{ol}エーテルジェム 全体停止" or "{ol}Aether Gem All Stop")
-    all_agm:SetTextTooltip(g.lang == "Japanese" and
-                               "{ol}チェックを入れると、全てのキャラの{nl}エーテルジェム関係の動作をストップします" or
-                               "{ol}If checked, stops all ether gem-related actions for all characters")
+    all_agm:SetText(Indun_panel_entry_t("{ol}에테르젬 전체 정지", "{ol}エーテルジェム 全体停止", "{ol}Aether Gem All Stop"))
+    all_agm:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 모든 캐릭터의{nl}에테르젬 관련 동작을 멈춥니다", "{ol}チェックを入れると、全てのキャラの{nl}エーテルジェム関係の動作をストップします", "{ol}If checked, stops all ether gem-related actions for all characters"))
     all_agm:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     all_agm:SetCheck(g.cc_helper_settings.etc.agm_stop) --
     local pet_select = gbox:CreateOrGetControl("button", "pet_select", 180, 375, 100, 30)
     AUTO_CAST(pet_select)
     pet_select:SetText("{ol}pet select")
     pet_select:SetEventScript(ui.LBUTTONUP, "Cc_helper_context_pet")
+    -- v1.1.0 §4: 카드 영역이 커졌다 → 거기서 에러가 나도 창의 나머지는 보이게 한다(v1.0.42 의 빈 창을 되풀이하지 않는다)
+    -- the card area is big now: an error inside it must not blank the rest of the window
+    local card_ok, card_err = pcall(Cc_helper_cardbook_ui, gbox)
+    if not card_ok then
+        pcall(g.log_to_file, "[cch] card area ERROR " .. tostring(card_err))
+    end
+    -- 🔴 v1.0.43: 안쪽 상자 크기는 v1.0.41 과 같은 줄로 **먼저** 잡는다. 자리 잡기는 그 뒤에 pcall 로 —
+    --    자리 잡기가 실패해도 내용은 보여야 한다(v1.0.42 는 이 줄을 자리 잡기 함수 안으로 옮겼었다)
+    -- the content box is sized first, exactly as in v1.0.41; placement can no longer take the content down with it
     gbox:Resize(cch_setting:GetWidth() - 20, cch_setting:GetHeight() - 50)
+    local placed, place_err = pcall(Cc_helper_setting_place, cch_setting, gbox)
     cch_setting:ShowWindow(1)
+    pcall(g.log_to_file, string.format("[cch] setting frame %dx%d at %d,%d gbox %dx%d place=%s", cch_setting:GetWidth(),
+        cch_setting:GetHeight(), cch_setting:GetX(), cch_setting:GetY(), gbox:GetWidth(), gbox:GetHeight(),
+        placed and "ok" or tostring(place_err)))
     Cc_helper_slot_create_reserve(cch_setting, gbox)
+end
+
+-- v1.0.42(주인 제보: "아래 카드첩 나오는 게 게임 메뉴 아이콘들하고 겹친다"): 창 높이와 자리를 화면에 맞춘다.
+--   · 높이: 내용 높이(v1.0.46: 800)가 "화면 높이 - 80" 을 넘을 때만 줄인다(레이드 전 의식 설정창과 같은 기준).
+--     줄어들면 안쪽 상자(gbox)가 스크롤된다(groupbox 의 기본 동작 — 스크롤 설정은 건드리지 않는다)
+--   · 자리: core YM_win_pos — 끌어 놓은 자리를 기억하고, 화면 밖이면 기본 자리로 되돌린다.
+--     기본 자리 = 예전 자리(인벤토리 왼쪽, 위에서 370). 예전에는 오른쪽 여백 510 으로 잡았다
+--   · 그 뒤 아래쪽이 "화면 높이 - 80" 을 넘으면 넘는 만큼 위로 올린다(저장값은 건드리지 않는다 →
+--     "고른 칸만"을 끄면 원래 자리로 돌아온다). 이 창은 체크를 누를 때마다 다시 그려지므로 매번 맞춰진다
+-- 🔴 v1.0.43: v1.0.42 에서 창 내용이 안 나왔다. 그 판이 새로 부른 것 중 다른 창에서 검증되지 않은 것 —
+--    gbox:EnableScrollBar(자식을 만든 뒤) · 크기가 그대로인데 다시 Resize · 제목 EnableHitTest(0) — 를 전부 뺐다.
+--    문서: .claude/docs/changelog-2026-12-11-v1.0.43-cch-blank-fix.md
+-- fit the height to the screen, restore the dragged spot, then lift the window clear of the bottom menu
+function Cc_helper_setting_place(cch_setting, gbox)
+    local w = cch_setting:GetWidth()
+    local h = cch_setting:GetHeight()
+    local sh = tonumber(ui.GetClientInitialHeight()) or 1080
+    local limit = sh - 80
+    if h > limit and limit >= 200 then
+        h = limit
+        cch_setting:Resize(w, h)
+        gbox:Resize(w - 20, h - 50)
+    end
+    local def_x = (tonumber(ui.GetClientInitialWidth()) or 1920) - 510 - w
+    local inventory = ui.GetFrame("inventory")
+    if inventory and inventory:IsVisible() == 1 and inventory:GetX() >= w then
+        def_x = inventory:GetX() - w
+    end
+    -- 저장한 자리(끌어 놓으면 저장) → 없으면 인벤 왼쪽 / saved spot, else left of the inventory
+    local etc = g.cc_helper_settings.etc or {}
+    local sw = tonumber(ui.GetClientInitialWidth()) or 1920
+    local x = tonumber(etc.win_x) or math.max(0, def_x)
+    x = math.max(0, math.min(x, sw - w))
+    cch_setting:SetPos(x, math.max(0, tonumber(etc.win_y) or 370))
+    local y = cch_setting:GetY()
+    if y + h > limit then
+        cch_setting:SetPos(cch_setting:GetX(), math.max(0, limit - h))
+    end
+end
+
+function Cc_helper_setting_end_drag(frame)
+    local etc = g.cc_helper_settings.etc
+    if not etc then
+        return
+    end
+    etc.win_x, etc.win_y = frame:GetX(), frame:GetY()
+    Cc_helper_save_settings()
 end
 
 function Cc_helper_slot_create_reserve(cch_setting, gbox)
@@ -7614,6 +7679,11 @@ function Cc_helper_check_settings(frame, ctrl)
         g.cc_helper_settings.etc.wh_close = ctrl:IsChecked()
     elseif ctrl_name == "mccuse" then
         g.cc_helper_settings[g.cid].mcc = ctrl:IsChecked()
+    elseif ctrl_name == "cardbook_put" then
+        -- v1.1.3 §4: 지금 보이는 세트의 값 / the set being shown
+        local cd = g.cc_helper_settings[g.cid]
+        Cc_helper_ensure_sets(cd)
+        cd.sets[cd.current].cardbook_put = ctrl:IsChecked()
     elseif ctrl_name == "agmuse" then
         g.cc_helper_settings[g.cid].agm = ctrl:IsChecked()
         Cc_helper_setting_frame_init()
@@ -7661,7 +7731,7 @@ function Cc_helper_setting_frame_close(cch_setting)
 end
 
 function Cc_helper_setting_copy()
-    local title = g.lang == "Japanese" and "{ol}コピー元選択" or "{ol}Select Copy Source"
+    local title = Indun_panel_entry_t("{ol}복사해 올 설정 선택", "{ol}コピー元選択", "{ol}Select Copy Source")
     local context = ui.CreateContextMenu("cc_helper_copy_context", title, 0, 0, 0, 0)
     ui.AddContextMenuItem(context, "{ol}" .. "-----", "")
     for cid, char_data in pairs(g.cc_helper_settings.etc.copys) do
@@ -7697,6 +7767,16 @@ function Cc_helper_load_copy(cid)
     if src.mcc ~= nil then
         cd.mcc = src.mcc
     end
+    if type(src.cards) == "table" then
+        cd.sets[cd.current].cards = json.decode(json.encode(src.cards))
+    end
+    if src.card_partial ~= nil then
+        cd.sets[cd.current].card_partial = src.card_partial
+        cd.sets[cd.current].card_slots = json.decode(json.encode(src.card_slots or {}))
+    end
+    if src.cardbook_put ~= nil then
+        cd.sets[cd.current].cardbook_put = src.cardbook_put -- v1.1.3 §4: 세트 값 / per set
+    end
     if src.agm ~= nil then
         cd.agm = src.agm
     end
@@ -7705,12 +7785,12 @@ function Cc_helper_load_copy(cid)
     end
     cd.name = g.login_name
     Cc_helper_save_settings()
-    ui.SysMsg(g.lang == "Japanese" and "設定をコピーしました" or "Settings copied")
+    ui.SysMsg(Indun_panel_entry_t("설정을 복사했습니다", "設定をコピーしました", "Settings copied"))
     Cc_helper_setting_frame_init()
 end
 
 function Cc_helper_setting_delete(frame, ctrl)
-    local title = g.lang == "Japanese" and "削除データ選択" or "Select Data to Delete"
+    local title = Indun_panel_entry_t("삭제할 데이터 선택", "削除データ選択", "Select Data to Delete")
     local context = ui.CreateContextMenu("cc_helper_delete_context", "{ol}{#FF0000}" .. title, 0, 0, 0, 0)
     ui.AddContextMenuItem(context, "{ol}{#FF0000}" .. "-----", "")
     for cid, char_data in pairs(g.cc_helper_settings.etc.copys) do
@@ -7726,7 +7806,7 @@ end
 
 function Cc_helper_setting_delete_(cid)
     g.cc_helper_settings.etc.copys[cid] = nil
-    ui.SysMsg(g.lang == "Japanese" and "設定を削除しました" or "Settings deleted")
+    ui.SysMsg(Indun_panel_entry_t("설정을 삭제했습니다", "設定を削除しました", "Settings deleted"))
     Cc_helper_save_settings()
 end
 
@@ -7738,6 +7818,10 @@ function Cc_helper_setting_save(frame, ctrl)
     local key = tostring(g.cid) .. "_set" .. cd.current
     local new_copy_data = {
         items = json.decode(json.encode(cd.sets[cd.current].items)),
+        cards = json.decode(json.encode(cd.sets[cd.current].cards or {})),
+        card_partial = cd.sets[cd.current].card_partial,
+        card_slots = json.decode(json.encode(cd.sets[cd.current].card_slots or {})),
+        cardbook_put = cd.sets[cd.current].cardbook_put, -- v1.1.3 §4: 세트 값 / per set
         setnum = cd.current,
         agm = cd.agm,
         agm_check = cd.agm_check,
@@ -7751,7 +7835,7 @@ function Cc_helper_setting_save(frame, ctrl)
     new_copy_data.jobid = jobid
     new_copy_data.gender = gender
     g.cc_helper_settings.etc.copys[key] = new_copy_data
-    ui.SysMsg(g.lang == "Japanese" and "設定を保存しました" or "Settings saved")
+    ui.SysMsg(Indun_panel_entry_t("설정을 저장했습니다", "設定を保存しました", "Settings saved"))
     Cc_helper_save_settings()
 end
 
@@ -7994,7 +8078,6 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         in_btn:SetUserValue("TRY", 0)
         -- 🔴 전에는 카드첩이 **이미 보이면** 여기서 아무것도 안 하고 끝났다(조용한 종료). 이제는 보이든 말든 다음 걸음으로 간다.
         --    새 클라에서는 카드첩을 열지 않는다(Cc_helper_card_frame_open 의 설명)
-        -- used to end silently when the card book was already open; now it always goes on
         local monstercardslot = ui.GetFrame("monstercardslot")
         if not monstercardslot or monstercardslot:IsVisible() == 0 then
             Cc_helper_card_frame_open("put step 0")
@@ -8018,7 +8101,7 @@ function Cc_helper_putitem(frame, in_btn, str, step)
     elseif step == 3 then
         in_btn:SetUserValue("STEP", step)
         -- 🔴 바로 부른 것이 이미 끝까지 갔으면(넣을 것 없음 → 4단계로 넘어감) 반복을 또 걸지 않는다.
-        --    예전엔 둘 다 4단계로 가서 넣기의 뒷부분(에테르젬 · MCC · 끝)이 **두 번** 돌았다(yomae_menu 2026-11-09 로그)
+        --    예전엔 둘 다 4단계로 가서 넣기의 뒷부분(아이커·MCC·카드첩·끝)이 **두 번** 돌았다(2026-11-09 로그)
         -- only schedule the repeat when the direct call still has work; otherwise steps 4+ ran twice
         if Cc_helper_inv_to_warehouse(in_btn) == 1 then
             in_btn:RunUpdateScript("Cc_helper_inv_to_warehouse", 0.2)
@@ -8033,8 +8116,16 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         return
     elseif step == 6 then
         in_btn:SetUserValue("STEP", 6)
+        -- 지금 세트의 옵션이 켜져 있으면 카드첩 카드도 빼서 창고로(MCC 연동보다 먼저). v1.1.3 §4: 캐릭터 → 세트
+        -- per-set option: also store the card book, ahead of the MCC linkage
+        local put_cd = g.cc_helper_settings[g.cid]
+        Cc_helper_ensure_sets(put_cd)
+        if (put_cd.sets[put_cd.current].cardbook_put or 0) == 1 then
+            Cc_helper_cardbook_start(in_btn, "put", 7)
+            return
+        end
         if g.cc_helper_settings[g.cid].mcc == 1 and Monster_card_changer_v2() then
-            -- v1.3.1(yomae_menu v1.1.5): 새 클라는 MCC 의 "해제"(색 유지 체크 반영)를 카드첩 엔진으로 → 뺀 카드는 창고로, 다음 7단계
+            -- v1.1.5 새 클라: MCC 의 "해제"(색 유지 체크 반영)를 카드첩 엔진으로 → 뺀 카드는 창고로, 다음 7단계
             -- new client: MCC's remove (colour keep honoured) through the card-book engine, then step 7
             Cc_helper_log("put step 6: MCC linkage -> card book engine (remove, keep colours)")
             if Cc_helper_cardbook_start(in_btn, "put", 7, Monster_card_changer_v2_remove_opts()) == false then
@@ -8346,8 +8437,7 @@ function Cc_helper_in_btn_aethergem_mgr(in_btn)
                 Cc_helper_msgbox_frame(in_btn)
                 return
             else
-                local msg = g.lang == "Japanese" and "{ol}武器4ヶ所着けてください" or
-                                "{ol}Please equip weapons in 4 slots"
+                local msg = Indun_panel_entry_t("{ol}무기를 4칸 모두 장착해 주세요", "{ol}武器4ヶ所着けてください", "{ol}Please equip weapons in 4 slots")
                 ui.SysMsg(msg)
                 Cc_helper_putitem(nil, in_btn, nil, 6)
                 return
@@ -8363,8 +8453,7 @@ end
 function Cc_helper_msgbox_frame(in_btn)
     if g.cc_helper_settings[g.cid].agm_check == 1 then
         local top_frame = in_btn:GetTopParentFrame()
-        local msg = g.lang == "Japanese" and "{ol}{#FFFFFF}エーテルジェムを付替えますか？" or
-                        "{ol}{#FFFFFF}Would you like to swap Aether Gems?"
+        local msg = Indun_panel_entry_t("{ol}{#FFFFFF}에테르젬을 바꿔 끼울까요?", "{ol}{#FFFFFF}エーテルジェムを付替えますか？", "{ol}{#FFFFFF}Would you like to swap Aether Gems?")
         local yes_scp = string.format("Cc_helper_start_agm_reserve('%s')", top_frame:GetName())
         local no_scp = string.format("Cc_helper_start_agm_reserve('%s',%d)", top_frame:GetName(), 1)
         ui.MsgBox(msg, yes_scp, no_scp)
@@ -8577,7 +8666,7 @@ end
 function Cc_helper_take_item(frame, out_btn, str, step)
     if g.another_warehouse_func == true then
         Cc_helper_log("take step " .. tostring(step) .. ": refused, AWH auto function is running (g.another_warehouse_func)")
-        ui.SysMsg(g.lang == "Japanese" and "[AWH]が作動中です" or "[AWH] is currently operating")
+        ui.SysMsg(Indun_panel_entry_t("[AWH](창고 개선)가 동작 중입니다", "[AWH]が作動中です", "[AWH] is currently operating"))
         return
     end
     if not out_btn then
@@ -8613,9 +8702,14 @@ function Cc_helper_take_item(frame, out_btn, str, step)
         out_btn:RunUpdateScript("Cc_helper_out_btn_agm_reserve", 0.1)
     elseif step == 6 then
         out_btn:SetUserValue("STEP", 6)
+        -- 세트에 카드첩이 저장돼 있으면 CCH 가 직접 끼운다(MCC 연동보다 먼저)
+        -- a saved card book is equipped by CCH itself, ahead of the MCC linkage
+        if Cc_helper_cardbook_count(Cc_helper_cardbook_get()) > 0 then
+            Cc_helper_cardbook_start(out_btn, "take", 7)
+            return
+        end
         if g.cc_helper_settings[g.cid].mcc == 1 then
             -- v1.3.1: 새 클라에서는 End of Operation 이 F1 창이 아니라 MCC 창을 연다(창고는 열어 둔 채 — 프리셋을 골라 [장착])
-            -- new client: End of Operation opens the MCC window (warehouse kept open)
             Cc_helper_end_of_operation(out_btn, 1)
             return
         else
@@ -8672,8 +8766,7 @@ function Cc_helper_equip_take_warehouse_item(out_btn)
             local elapsed = imcTime.GetAppTime() - req_time
             if elapsed > 3.0 then
                 Cc_helper_log("take step 0: timeout 3s, still not in the inventory: " .. tostring(guid))
-                ui.SysMsg(g.lang == "Japanese" and "{#FF0000}倉庫取り出しタイムアウト" or
-                              "{#FF0000}Warehouse take timeout")
+                ui.SysMsg(Indun_panel_entry_t("{#FF0000}창고에서 꺼내기 시간 초과", "{#FF0000}倉庫取り出しタイムアウト", "{#FF0000}Warehouse take timeout"))
                 return Cc_helper_equip_take_finish(out_btn) -- タイムアウト強制終了
             end
             return 1
@@ -8854,8 +8947,7 @@ function Cc_helper_take_agm_reserve(out_btn)
         if found_count == 4 then
             if g.cc_helper_settings[g.cid].agm_check == 1 then
                 local top_frame = out_btn:GetTopParentFrame()
-                local msg = g.lang == "Japanese" and "{ol}{#FFFFFF}エーテルジェムを付替えますか？" or
-                                "{ol}{#FFFFFF}Would you like to swap Aether Gems?"
+                local msg = Indun_panel_entry_t("{ol}{#FFFFFF}에테르젬을 바꿔 끼울까요?", "{ol}{#FFFFFF}エーテルジェムを付替えますか？", "{ol}{#FFFFFF}Would you like to swap Aether Gems?")
                 local yes_scp = string.format("Cc_helper_take_msg_func('%s','%s')", top_frame:GetName(),
                     out_btn:GetName())
                 local no_scp = string.format("Cc_helper_take_msg_func('%s','%s',%d)", top_frame:GetName(),
@@ -8944,8 +9036,7 @@ function Cc_helper_take_agm(out_btn)
     end)
     Cc_helper_log(string.format("take step 4: aether gems found = %d (warehouse + inventory)", #g.cc_helper_take_gems))
     if #g.cc_helper_take_gems < 4 then
-        local msg = g.lang == "Japanese" and "{ol}指定のエーテルジェムが4個ありません" or
-                        "{ol}You don't have 4 of the Aether Gems"
+        local msg = Indun_panel_entry_t("{ol}지정한 에테르젬이 4개가 아닙니다", "{ol}指定のエーテルジェムが4個ありません", "{ol}You don't have 4 of the Aether Gems")
         ui.SysMsg(msg)
         Cc_helper_take_item(nil, out_btn, nil, 6)
         return
@@ -8986,8 +9077,7 @@ function Cc_helper_out_btn_agm_reserve(out_btn)
         Cc_helper_start_agm(out_btn)
         return 0
     end
-    local msg = g.lang == "Japanese" and "{ol}武器4ヶ所着けてください" or
-                    "{ol}Please equip weapons in 4 slots"
+    local msg = Indun_panel_entry_t("{ol}무기를 4칸 모두 장착해 주세요", "{ol}武器4ヶ所着けてください", "{ol}Please equip weapons in 4 slots")
     ui.SysMsg(msg)
     Cc_helper_log(string.format("take step 5: weapons equipped = %d of 4 -> aethergem skipped", eq_count))
     out_btn:StopUpdateScript("Cc_helper_out_btn_agm_reserve")
@@ -9022,8 +9112,7 @@ function Cc_helper_out_btn_agm(out_btn)
         end
         return 1
     end
-    local msg = g.lang == "Japanese" and "エーテルジェムソケットが空いていません" or
-                    "The Aether Gem socket is unavailable"
+    local msg = Indun_panel_entry_t("에테르젬 소켓이 비어 있지 않습니다", "エーテルジェムソケットが空いていません", "The Aether Gem socket is unavailable")
     if ag_step >= 4 and ag_step <= 7 then
         local guid = g.Cc_helper_gem_guids[equips[ag_step - 3]]
         local inv_item = session.GetInvItemByGuid(guid)
@@ -9304,8 +9393,12 @@ end
 
 -- 현재 세트의 카드첩 12칸 / the current set's 12 card entries
 function Cc_helper_cardbook_get(cd)
-    -- nexus 의 CCH 에는 세트별 카드첩이 없다 — 부르는 쪽이 늘 opts.cards 를 넘긴다 / no CCH card-book sets in nexus
-    return {}
+    cd = cd or g.cc_helper_settings[g.cid]
+    local set = cd.sets[cd.current]
+    if type(set.cards) ~= "table" then
+        set.cards = {}
+    end
+    return set.cards
 end
 
 function Cc_helper_cardbook_count(cards)
@@ -9329,8 +9422,21 @@ end
 
 -- "고른 칸만" 이면 {[칸] = true}, 12칸 전부면 nil / the handled slots in partial mode, nil = all 12
 function Cc_helper_cardbook_sel(cd)
-    -- nexus: opts.has_sel 이 없으면 12칸 전부 / all 12 slots unless the caller passes opts.has_sel
-    return nil
+    cd = cd or g.cc_helper_settings[g.cid]
+    local set = cd.sets[cd.current]
+    if (tonumber(set.card_partial) or 0) ~= 1 then
+        return nil
+    end
+    local sel = {}
+    if type(set.card_slots) == "table" then
+        for _, n in pairs(set.card_slots) do
+            n = tonumber(n)
+            if n and n >= 1 and n <= g.cc_cardbook.SLOTS then
+                sel[n] = true
+            end
+        end
+    end
+    return sel
 end
 
 -- 칸 이름: 색 + 그 색 안의 번호(빨강2) / slot label: colour + index within the colour
@@ -9391,6 +9497,409 @@ function Cc_helper_cardbook_tooltip(cards)
             "No card book cards saved")
     end
     return "{ol}" .. table.concat(lines, "{nl}")
+end
+
+-- 설정창 아래쪽 카드 영역 / the card area of the config window
+-- 🔑 v1.1.0 §4 (주인 결정: 화면 개선 A안 "보기 전환", .claude/docs/research-2026-12-11-cch-cardbook-ux.md):
+--   · 12칸 그림 하나를 네 가지로 본다 — [지금 낀 카드] [세트에 저장한 카드] [꺼내면] [넣으면] (g.cc_cardbook.view, 저장 안 함)
+--   · "꺼내면" · "넣으면" 은 누르기 전의 결과다: 바뀌는 칸 = 노란 테두리, 아래에 "7번: 지금 → 바뀔 카드" 한 줄씩.
+--     "꺼내면" 은 실제 계획 함수(Cc_helper_cardbook_plan_take, quiet)를 그대로 쓴다 — 보이는 것과 하는 일이 같다
+--   · "지금" · "세트" 보기의 노란 테두리 = 다루는 칸. 어느 보기에서든 번호가 노랑이면 고른 칸이고, 칸을 누르면 켜고 끈다
+--   · 그림 방식은 v1.0.44~v1.1.0 §1 그대로: picture + SetColorTone + fullwhite 테두리, 카드 그림 = TooltipImage
+--   🔴 창 배치 규칙(v1.0.43): 여기서는 그리기와 frame:Resize 만 한다. EnableScrollBar · SetGravity · SetMargin 금지
+-- the card area: one 12-cell picture seen four ways (now / saved / after take-out / after deposit)
+function Cc_helper_cardbook_ui(gbox)
+    local cd = g.cc_helper_settings[g.cid]
+    local cards = Cc_helper_cardbook_get(cd)
+    local t = Cc_helper_cardbook_t
+    local btn = gbox:CreateOrGetControl("button", "cardbook_save", 10, 470, 196, 28)
+    AUTO_CAST(btn)
+    btn:SetText("{ol}{s13}" .. t("지금 낀 카드를 이 세트에 저장", "今のカードをこのセットに保存", "Save equipped cards to this set"))
+    btn:SetSkinName("test_pvp_btn")
+    btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_save_msg")
+    btn:SetTextTooltip("{ol}" .. t(
+        "지금 끼고 있는 카드 12칸을 이 세트의 '꺼낼 때 끼울 카드'로 저장합니다{nl}누르면 전에 저장한 것과 달라지는 칸을 먼저 보여 줍니다{nl}{#FF9933}빈 칸은 빈 칸으로 저장됩니다 - 카드를 끼운 상태에서 저장하세요",
+        "今装着している12枠を、このセットの「搬出時に装着するカード」として保存します{nl}押すと、以前の保存と変わる枠を先に表示します{nl}{#FF9933}空き枠は空きとして保存されます - カードを装着した状態で保存してください",
+        "Saves the 12 equipped slots as this set's take-out cards{nl}The slots that change are shown first{nl}Empty slots are saved as empty - save with the cards equipped"))
+    local clr = gbox:CreateOrGetControl("button", "cardbook_clear", 210, 470, 74, 28)
+    AUTO_CAST(clr)
+    clr:SetText("{ol}{s13}" .. t("저장 지우기", "保存を削除", "Clear"))
+    clr:SetSkinName("test_gray_button")
+    clr:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_clear_msg")
+    clr:SetTextTooltip("{ol}" .. t("이 세트에 저장한 카드를 지웁니다(확인창이 뜹니다)", "このセットに保存したカードを削除します(確認あり)",
+        "Clears this set's saved cards (asks first)"))
+    local cnt = gbox:CreateOrGetControl("richtext", "cardbook_count", 10, 503, 275, 18)
+    AUTO_CAST(cnt)
+    cnt:SetText("{ol}{s13}" .. string.format(t("이 세트에 저장된 카드 %d장", "このセットに保存されたカード %d枚", "%d cards saved in this set"),
+        Cc_helper_cardbook_count(cards)))
+    cnt:EnableHitTest(1)
+    cnt:SetTextTooltip(Cc_helper_cardbook_tooltip(cards))
+    local put = gbox:CreateOrGetControl("checkbox", "cardbook_put", 10, 522, 25, 25)
+    AUTO_CAST(put)
+    put:SetText("{ol}{s13}" .. t("넣기를 누르면 카드도 빼서 창고에 넣기 (이 세트)", "搬入を押すとカードも外して倉庫へ (このセット)",
+        "Deposit also stores the cards (this set)"))
+    put:SetTextTooltip("{ol}" .. t(
+        "체크하면 넣기를 누를 때 카드도 빼서 팀 창고에 넣습니다{nl}꺼져 있으면 넣기는 카드를 건드리지 않습니다{nl}세트마다 따로 설정됩니다{nl}꺼내기는 이 체크와 무관하게, 세트에 저장한 카드가 있으면 끼웁니다",
+        "チェックすると搬入時にカードも外してチーム倉庫へ入れます{nl}オフなら搬入はカードに触れません{nl}セットごとの設定です{nl}搬出はこのチェックと関係なく、保存したカードがあれば装着します",
+        "If checked, deposit also unequips the cards and stores them{nl}If off, deposit leaves the cards alone{nl}Set separately for each set{nl}Take-out equips the saved cards regardless of this box"))
+    put:SetCheck(cd.sets[cd.current].cardbook_put or 0) -- v1.1.3 §4: 지금 탭의 세트 값 / the shown set
+    put:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
+    -- 다루는 칸 — 12칸 전부(기본, 예전 방식) / 고른 칸만
+    local sel = Cc_helper_cardbook_sel(cd)
+    local all = gbox:CreateOrGetControl("checkbox", "cardbook_all", 10, 550, 25, 25)
+    AUTO_CAST(all)
+    all:SetText("{ol}" .. t("12칸 전부", "12枠すべて", "All 12"))
+    all:SetTextTooltip("{ol}" .. t("카드첩 12칸을 통째로 바꿉니다(기존 방식){nl}세트마다 따로 설정",
+        "カード帖12枠をまとめて入れ替えます(従来の方式){nl}セットごとに設定",
+        "Swap all 12 card book slots (the original behaviour){nl}Per set"))
+    all:SetCheck(sel and 0 or 1)
+    all:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_mode")
+    all:SetEventScriptArgNumber(ui.LBUTTONUP, 0)
+    local part = gbox:CreateOrGetControl("checkbox", "cardbook_part", 112, 550, 25, 25)
+    AUTO_CAST(part)
+    part:SetText("{ol}" .. t("고른 칸만", "選んだ枠だけ", "Picked only"))
+    part:SetTextTooltip("{ol}" .. t(
+        "아래 그림에서 고른 칸만 바꿉니다{nl}꺼내기: 고른 칸에만 세트에 저장한 카드를 끼움{nl}넣기: 고른 칸의 카드만 빼서 창고로{nl}나머지 칸은 지금 끼운 카드 그대로{nl}세트마다 따로 설정",
+        "下の図で選んだ枠だけ入れ替えます{nl}搬出: 選んだ枠にだけ保存したカードを装着{nl}搬入: 選んだ枠のカードだけ外して倉庫へ{nl}他の枠は今のカードのまま{nl}セットごとに設定",
+        "Only the slots picked below are swapped{nl}Take-out: saved cards go into the picked slots only{nl}Deposit: only the picked slots are emptied and stored{nl}Other slots keep their current cards{nl}Per set"))
+    part:SetCheck(sel and 1 or 0)
+    part:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_mode")
+    part:SetEventScriptArgNumber(ui.LBUTTONUP, 1)
+    -- 보기 버튼 넷(2 × 2). 고른 보기 = 세트 탭과 같은 스킨 / four view buttons; the active one uses the set-tab skin
+    local view = g.cc_cardbook.view or "now"
+    local views = {{"now", t("지금 낀 카드", "今のカード", "Equipped now")},
+                   {"set", t("세트에 저장한 카드", "セットに保存したカード", "Saved in this set")},
+                   {"take", t("꺼내면", "搬出すると", "After take-out")}, {"put", t("넣으면", "搬入すると", "After deposit")}}
+    local view_tips = {
+        now = t("지금 끼고 있는 카드를 봅니다", "今装着しているカードを表示", "Shows the cards equipped now"),
+        set = t("이 세트에 저장한 카드(꺼낼 때 끼울 카드)를 봅니다", "このセットに保存したカード(搬出時に装着)を表示",
+            "Shows the cards saved in this set (equipped on take-out)"),
+        take = t("꺼내기를 누르면 어떻게 되는지 미리 봅니다", "搬出を押すとどうなるかを先に表示", "Previews what take-out will do"),
+        put = t("넣기를 누르면 어떻게 되는지 미리 봅니다", "搬入を押すとどうなるかを先に表示", "Previews what deposit will do")
+    }
+    for n, v in ipairs(views) do
+        local vb = gbox:CreateOrGetControl("button", "cardbook_view_" .. v[1], 8 + ((n - 1) % 2) * 138,
+            580 + math.floor((n - 1) / 2) * 26, 136, 24)
+        AUTO_CAST(vb)
+        vb:SetSkinName(v[1] == view and "test_pvp_btn" or "test_gray_button")
+        vb:SetText("{ol}{s13}" .. (v[1] == view and "{#FFD900}" or "") .. v[2])
+        vb:SetTextTooltip("{ol}" .. view_tips[v[1]])
+        vb:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_view")
+        vb:SetEventScriptArgNumber(ui.LBUTTONUP, n)
+    end
+    -- 고른 칸 요약 / the picked summary
+    local sum_text
+    if not sel then
+        sum_text = t("{#FFD900}다루는 칸: 12칸 전부", "{#FFD900}対象の枠: 12枠すべて", "{#FFD900}Slots handled: all 12")
+    else
+        local nums = Cc_helper_cardbook_sel_list(sel)
+        if #nums == 0 then
+            sum_text = t("{#FF6666}고른 칸: 없음 - 아래 칸을 눌러 고르세요", "{#FF6666}選んだ枠: なし - 下の枠を押して選択",
+                "{#FF6666}Picked: none - click the slots below")
+        else
+            sum_text = "{#FFD900}" .. t("고른 칸: ", "選んだ枠: ", "Picked: ") .. table.concat(nums, ", ") ..
+                           string.format(t(" (%d칸)", " (%d枠)", " (%d)"), #nums)
+        end
+    end
+    local sum = gbox:CreateOrGetControl("richtext", "cardbook_picked", 10, 634, 275, 18)
+    AUTO_CAST(sum)
+    sum:SetText("{ol}{s13}" .. sum_text)
+    -- 보기마다: 칸에 그릴 카드(show) · 노란 테두리(mark) · 아래 줄(lines) · 한 줄 설명(head)
+    -- per view: the card drawn in each cell, the yellow rim, the lines underneath and a one-line head
+    local cur = Cc_helper_cardbook_current()
+    local show, mark, extra, lines = {}, {}, {}, {}
+    local head
+    local function card_text(c)
+        local id = c and tonumber(c.clsid) or 0
+        if id == 0 then
+            return t("빈칸", "空き", "empty")
+        end
+        local _, name = Cc_helper_cardbook_image(id)
+        return (name or tostring(id)) .. " Lv" .. Cc_helper_cardbook_lv(id, tonumber(c.exp) or 0)
+    end
+    if view == "set" then
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cards[i] or {clsid = 0, exp = 0}
+            mark[i] = not sel or sel[i] == true
+        end
+        head = t("칸 = 이 세트에 저장한 카드(꺼낼 때 끼울 카드)", "枠 = このセットに保存したカード(搬出時に装着)",
+            "Cell = the card saved in this set (equipped on take-out)")
+    elseif view == "take" then
+        local plan = {}
+        Cc_helper_cardbook_plan_take(plan, true)
+        local changed, unknown = 0, 0
+        for i = 1, g.cc_cardbook.SLOTS do
+            local want = cards[i] or {clsid = 0, exp = 0}
+            show[i] = plan.target[i]
+            if plan.missing[i] then
+                if plan.wh_open then
+                    lines[#lines + 1] = string.format("{#FF6666}%d: %s → %s", i, card_text(cur[i]),
+                        card_text(want) .. t(" - 못 찾음(그대로 둠)", " - 見つからない(そのまま)", " - not found (left as is)"))
+                    extra[i] = t("꺼내면: 못 찾음 - 그대로 둠", "搬出: 見つからない - そのまま", "After take-out: not found, left as is")
+                else
+                    -- 창고가 닫혀 있어 알 수 없다 → 세트 카드를 그리고 "창고에서 찾음" / warehouse closed: unknown yet
+                    show[i] = want
+                    mark[i] = true
+                    unknown = unknown + 1
+                    lines[#lines + 1] = string.format("{#FFD900}%d: %s → %s", i, card_text(cur[i]),
+                        card_text(want) .. t(" (창고에서 찾음)", " (倉庫で探す)", " (looked up in the warehouse)"))
+                    extra[i] = t("꺼내면: 창고에서 찾음(창고를 열면 정확히 보입니다)", "搬出: 倉庫で探す(倉庫を開くと正確に表示)",
+                        "After take-out: looked up in the warehouse (open it for the exact result)")
+                end
+            elseif plan.target[i].clsid ~= cur[i].clsid or plan.target[i].exp ~= cur[i].exp then
+                mark[i] = true
+                changed = changed + 1
+                local from = plan.src[i] == "wh" and t(" (창고에서)", " (倉庫から)", " (from the warehouse)") or
+                                 (plan.src[i] == "inv" and t(" (인벤에서)", " (インベントリから)", " (from the bag)") or "")
+                lines[#lines + 1] = string.format("{#FFD900}%d: %s → %s", i, card_text(cur[i]), card_text(plan.target[i]) .. from)
+                extra[i] = t("꺼내면: ", "搬出: ", "After take-out: ") .. card_text(plan.target[i]) .. from
+            end
+        end
+        for _, i in ipairs(plan.nosave) do
+            lines[#lines + 1] = string.format("{#FF6666}%d: %s", i,
+                t("세트에 저장한 카드 없음 - 끼울 것이 없습니다", "セットに保存したカードなし - 装着するものがありません",
+                    "no saved card - nothing to equip"))
+            extra[i] = t("꺼내면: 세트에 저장한 카드가 없어 그대로 둠", "搬出: 保存したカードがないためそのまま",
+                "After take-out: no saved card, left as is")
+        end
+        if Cc_helper_cardbook_count(cards) == 0 then
+            head = t("{#FF6666}꺼내면: 저장한 카드가 없어 카드는 건드리지 않습니다", "{#FF6666}搬出: 保存したカードがないためカードは変更しません",
+                "{#FF6666}Take-out: no saved cards, the cards are left alone")
+            lines = {}
+            for i = 1, g.cc_cardbook.SLOTS do
+                show[i], mark[i], extra[i] = cur[i], false, nil
+            end
+        else
+            head = string.format(t("꺼내면: 바뀌는 칸 %d · 그대로 %d", "搬出: 変わる枠 %d · そのまま %d", "Take-out: %d change, %d stay"),
+                changed + unknown, g.cc_cardbook.SLOTS - changed - unknown)
+            if not plan.wh_open then
+                head = head .. t(" {#FF9933}(창고 닫힘)", " {#FF9933}(倉庫は閉)", " {#FF9933}(warehouse closed)")
+            end
+        end
+    elseif view == "put" then
+        local on_put = (cd.sets[cd.current].cardbook_put or 0) == 1 -- v1.1.3 §4: 세트 값 / per set
+        local changed = 0
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cur[i]
+            if on_put and (not sel or sel[i]) and cur[i].clsid ~= 0 then
+                show[i] = {clsid = 0, exp = 0}
+                mark[i] = true
+                changed = changed + 1
+                local stray = (cards[i] and tonumber(cards[i].clsid) or 0) ~= cur[i].clsid
+                lines[#lines + 1] = string.format("%s%d: %s → %s", stray and "{#FF9933}" or "{#FFD900}", i, card_text(cur[i]),
+                    t("빈칸 (창고로)", "空き (倉庫へ)", "empty (to the warehouse)") ..
+                        (stray and t(" - 세트 카드와 달라 꺼낼 때 안 돌아옴", " - セットのカードと異なるため搬出時に戻らない",
+                            " - not the saved card, will not return") or ""))
+                extra[i] = t("넣으면: 빼서 창고로", "搬入: 外して倉庫へ", "After deposit: removed and stored")
+            end
+        end
+        if on_put then
+            head = string.format(t("넣으면: 빠지는 칸 %d · 그대로 %d", "搬入: 外す枠 %d · そのまま %d", "Deposit: %d removed, %d stay"), changed,
+                g.cc_cardbook.SLOTS - changed)
+        else
+            head = t("{#FF9933}넣으면: 카드는 건드리지 않습니다(위 체크가 꺼져 있음)", "{#FF9933}搬入: カードは変更しません(上のチェックがオフ)",
+                "{#FF9933}Deposit: cards are left alone (the box above is off)")
+        end
+    else
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cur[i]
+            mark[i] = not sel or sel[i] == true
+        end
+        head = t("칸 = 지금 끼고 있는 카드", "枠 = 今装着しているカード", "Cell = the card equipped now")
+    end
+    local head_text = gbox:CreateOrGetControl("richtext", "cardbook_legend", 10, 654, 275, 16)
+    AUTO_CAST(head_text)
+    head_text:SetText("{ol}{s12}{#BBBBBB}" .. head)
+    for i = 1, g.cc_cardbook.SLOTS do
+        local picked = not sel or sel[i] == true
+        local state
+        if not sel then
+            state = t("{#FFD900}12칸 전부 방식 - 모든 칸을 바꿉니다", "{#FFD900}12枠すべて方式 - 全ての枠を入れ替えます",
+                "{#FFD900}All-12 mode - every slot is swapped")
+        elseif picked then
+            state = t("{#FFD900}고른 칸 - 꺼낼 때 세트 카드를 끼우고 넣을 때 뺍니다 (누르면 해제)",
+                "{#FFD900}選択中 - 搬出時にセットのカードを装着、搬入時に外します (押すと解除)",
+                "{#FFD900}Picked - the saved card goes in on take-out, removed on deposit (click to unpick)")
+        else
+            state = t("{#AAAAAA}건드리지 않는 칸 (누르면 고름)", "{#AAAAAA}触らない枠 (押すと選択)", "{#AAAAAA}Left alone (click to pick)")
+        end
+        local tip = string.format("{ol}%d. %s{nl}%s: %s{nl}%s: %s%s{nl}%s", i, Cc_helper_cardbook_slot_name(i),
+            t("지금", "現在", "Now"), card_text(cur[i]), t("세트", "セット", "Set"), card_text(cards[i]),
+            extra[i] and ("{nl}{#FFD900}" .. extra[i] .. "{/}") or "", state)
+        Cc_helper_cardbook_cell(gbox, i, show[i], mark[i] == true, picked, sel ~= nil, tip)
+    end
+    -- 바뀌는 칸 목록(최대 8줄) / the change list, eight lines at most
+    local y = 806
+    local shown = math.min(#lines, 8)
+    for n = 1, shown do
+        local line = gbox:CreateOrGetControl("richtext", "cardbook_line" .. n, 10, y, 275, 15)
+        AUTO_CAST(line)
+        line:SetText("{ol}{s12}" .. lines[n])
+        line:EnableHitTest(0)
+        y = y + 15
+    end
+    if #lines > shown then
+        local more = gbox:CreateOrGetControl("richtext", "cardbook_line_more", 10, y, 275, 15)
+        AUTO_CAST(more)
+        more:SetText("{ol}{s12}{#BBBBBB}" .. string.format(t("… 외 %d칸 (칸에 마우스를 올리면 보입니다)", "… 他 %d枠 (枠にマウスを乗せると表示)",
+            "… and %d more (hover the cells)"), #lines - shown))
+        more:EnableHitTest(0)
+        y = y + 15
+    end
+    gbox:GetTopParentFrame():Resize(310, y + 8 + 50)
+end
+
+-- 보기 전환(1 지금 · 2 세트 · 3 꺼내면 · 4 넣으면). 저장하지 않는다 / view switch, not persisted
+function Cc_helper_cardbook_view(frame, ctrl, str, num)
+    local names = {"now", "set", "take", "put"}
+    g.cc_cardbook.view = names[num] or "now"
+    Cc_helper_setting_frame_init()
+end
+
+-- 12칸 그림의 한 칸 / one cell of the 12-cell picture
+--   card = 칸에 그릴 카드(보기에 따라 지금 · 세트 · 꺼낸 뒤 · 넣은 뒤), mark = 노란 테두리, picked = 고른 칸(번호 색),
+--   clickable = "고른 칸만" 방식(눌러서 켜고 끈다), tip = 툴팁
+--   2줄 × 6칸: 윗줄 1~3 빨강 · 4~6 파랑, 아랫줄 7~9 보라 · 10~12 초록
+--   칸 = 카드 그림 비율(9:13). 바깥 44×62. 둘레: 노란 테두리 2px / 아니면 1px 어두운 회색(v1.1.0 §1)
+-- one cell: rim (yellow when marked), the card art, the slot number; clicking toggles the slot in partial mode
+function Cc_helper_cardbook_cell(gbox, i, card, mark, picked, clickable, tip)
+    local col = (i - 1) % 6
+    local x = 6 + col * 46 + (col >= 3 and 4 or 0)
+    local y = 674 + math.floor((i - 1) / 6) * 66
+    local rim = mark and 2 or 1
+    local pw, ph = 44 - rim * 2, 62 - rim * 2
+    local img = Cc_helper_cardbook_image(card and tonumber(card.clsid) or 0)
+    -- 바탕(먼저 만든다 = 아래에 깔린다) / backing first so it sits underneath
+    local back = gbox:CreateOrGetControl("picture", "cardbook_back" .. i, x, y, 44, 62)
+    AUTO_CAST(back)
+    back:SetEnableStretch(1)
+    back:SetImage("fullwhite")
+    back:Resize(44, 62)
+    back:SetColorTone(mark and "FFFFD900" or "FF2A2A2A")
+    back:EnableHitTest(0)
+    local pic = gbox:CreateOrGetControl("picture", "cardbook_slot" .. i, x + rim, y + rim, pw, ph)
+    AUTO_CAST(pic)
+    pic:SetImage(img or "fullwhite")
+    pic:SetEnableStretch(1)
+    pic:Resize(pw, ph)
+    if img then
+        pic:SetColorTone(mark and "FFFFFFFF" or "FF555555")
+    else
+        pic:SetColorTone("FF111111")
+    end
+    pic:EnableHitTest(1)
+    pic:SetTextTooltip(tip)
+    if clickable then
+        pic:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_slot_toggle")
+        pic:SetEventScriptArgNumber(ui.LBUTTONUP, i)
+    end
+    local num = gbox:CreateOrGetControl("richtext", "cardbook_num" .. i, x + 4, y + 2, 20, 14)
+    AUTO_CAST(num)
+    num:SetText("{ol}{s12}" .. (picked and "{#FFD900}" or "{#AAAAAA}") .. i)
+    num:EnableHitTest(0)
+end
+
+-- "12칸 전부"(num 0) / "고른 칸만"(num 1). 고른 칸 목록은 모드를 바꿔도 남긴다
+-- mode switch; the picked list survives switching back and forth
+function Cc_helper_cardbook_mode(frame, ctrl, str, num)
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    local set = cd.sets[cd.current]
+    set.card_partial = num == 1 and 1 or 0
+    if type(set.card_slots) ~= "table" then
+        set.card_slots = {}
+    end
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
+end
+
+function Cc_helper_cardbook_slot_toggle(frame, ctrl, str, num)
+    local cd = g.cc_helper_settings[g.cid]
+    local sel = Cc_helper_cardbook_sel(cd)
+    if not sel then
+        return
+    end
+    sel[num] = not sel[num] or nil
+    local list = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        if sel[i] then
+            list[#list + 1] = i
+        end
+    end
+    cd.sets[cd.current].card_slots = list
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
+end
+
+-- 저장 미리 보기(v1.1.0 §4): 전에 저장한 것과 지금 낀 것이 다른 칸을 보여 주고 묻는다
+-- the save preview: list the slots whose saved card would change, then ask
+function Cc_helper_cardbook_save_msg()
+    local cd = g.cc_helper_settings[g.cid]
+    local t = Cc_helper_cardbook_t
+    local saved = Cc_helper_cardbook_get(cd)
+    local cur = Cc_helper_cardbook_current()
+    local function card_text(c)
+        local id = c and tonumber(c.clsid) or 0
+        if id == 0 then
+            return t("빈칸", "空き", "empty")
+        end
+        local _, name = Cc_helper_cardbook_image(id)
+        return (name or tostring(id)) .. " Lv" .. Cc_helper_cardbook_lv(id, tonumber(c.exp) or 0)
+    end
+    local lines, wiped = {}, 0
+    for i = 1, g.cc_cardbook.SLOTS do
+        local old = saved[i] or {clsid = 0, exp = 0}
+        local old_id = tonumber(old.clsid) or 0
+        if old_id ~= cur[i].clsid or (tonumber(old.exp) or 0) ~= cur[i].exp then
+            local lost = old_id ~= 0 and cur[i].clsid == 0
+            if lost then
+                wiped = wiped + 1
+            end
+            lines[#lines + 1] = string.format("%s%d: %s → %s{/}", lost and "{#FF6666}" or "", i, card_text(old), card_text(cur[i]))
+        end
+    end
+    if #lines == 0 then
+        ui.SysMsg(t("{ol}[CCH] 카드첩: 지금 낀 카드가 이 세트에 저장된 것과 같습니다 - 바뀌는 칸이 없습니다",
+            "{ol}[CCH] カード帖: 今のカードはこのセットの保存と同じです - 変わる枠はありません",
+            "{ol}[CCH] Card book: the equipped cards already match this set - nothing changes"))
+        return
+    end
+    local msg = string.format(t("지금 낀 카드를 Set%d 에 저장할까요?{nl}바뀌는 칸 %d (전에 저장 → 지금 낀 카드){nl} {nl}",
+        "今のカードを Set%d に保存しますか?{nl}変わる枠 %d (以前の保存 → 今のカード){nl} {nl}",
+        "Save the equipped cards to Set%d?{nl}%d slots change (saved → equipped now){nl} {nl}"), cd.current, #lines) ..
+                    table.concat(lines, "{nl}")
+    if wiped > 0 then
+        msg = msg .. "{nl} {nl}{#FF6666}" ..
+                  string.format(t("빈칸으로 저장되는 칸 %d - 꺼낼 때 그 칸에 끼울 카드가 없어집니다", "空きとして保存される枠 %d - 搬出時にその枠へ装着するカードがなくなります",
+                "%d slots are saved as empty - take-out will have nothing to equip there"), wiped) .. "{/}"
+    end
+    ui.MsgBox(msg, "Cc_helper_cardbook_save()", "None")
+end
+
+function Cc_helper_cardbook_save()
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    cd.sets[cd.current].cards = Cc_helper_cardbook_current()
+    Cc_helper_save_settings()
+    local msg = Cc_helper_cardbook_t("{ol}[CCH] 카드첩 %d장을 Set%d 에 저장했습니다",
+        "{ol}[CCH] カード帖 %d枚を Set%d に保存しました", "{ol}[CCH] Saved %d card book cards to Set%d")
+    ui.SysMsg(string.format(msg, Cc_helper_cardbook_count(cd.sets[cd.current].cards), cd.current))
+    Cc_helper_setting_frame_init()
+end
+
+function Cc_helper_cardbook_clear_msg()
+    local cd = g.cc_helper_settings[g.cid]
+    local msg = Cc_helper_cardbook_t("Set%d 의 카드첩 저장을 지울까요?", "Set%d のカード帖保存を削除しますか?",
+        "Clear the saved card book of Set%d?")
+    ui.MsgBox(string.format(msg, cd.current), "Cc_helper_cardbook_clear()", "None")
+end
+
+function Cc_helper_cardbook_clear()
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    cd.sets[cd.current].cards = {}
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
 end
 
 -- 카드 그림 이름(없으면 nil) / a card's art image name
@@ -10099,8 +10608,26 @@ function Cc_helper_cardbook_step_put(run)
         end
         Cc_helper_cardbook_log(string.format("put plan: %s remove=[%s] keep=%d page=%d", sel and "partial" or "all12",
             table.concat(out, " "), keep, run.page))
-        -- (요메뉴는 여기서 "뺀 카드가 CCH 세트 저장과 다르다" 를 알린다 — nexus 에는 그 세트가 없어 뺐다)
-        -- (yomae warns when a removed card differs from the CCH set; nexus has no such set)
+        -- 빼는 카드가 세트에 저장한 카드와 다르면 꺼내기 때 돌아오지 않는다 → 미리 알린다(v1.1.0 §3)
+        -- a removed card that is not the saved one will not come back on take-out: say so up front
+        local saved, stray = Cc_helper_cardbook_get(), {}
+        if run.tag then
+            saved = nil -- MCC: CCH 세트와 무관 / MCC has no CCH set to compare with
+        end
+        for i = 1, saved and g.cc_cardbook.SLOTS or 0 do
+            if run.target[i].clsid == 0 and cur[i].clsid ~= 0 and
+                (saved[i] and tonumber(saved[i].clsid) or 0) ~= cur[i].clsid then
+                stray[#stray + 1] = i
+            end
+        end
+        if #stray > 0 then
+            Cc_helper_cardbook_log("put: removed cards differ from the saved set at slots " .. table.concat(stray, " "))
+            ui.SysMsg(string.format(Cc_helper_cardbook_t(
+                "{ol}[CCH] 카드첩: %s번 칸에서 빼는 카드는 세트에 저장한 카드와 달라 꺼내기 때 돌아오지 않습니다",
+                "{ol}[CCH] カード帖: %s番の枠から外すカードはセットに保存したカードと異なるため、搬出時に戻りません",
+                "{ol}[CCH] Card book: the cards removed from slot %s are not the saved ones and will not return on take-out"),
+                table.concat(stray, ", ")))
+        end
         if #run.removed == 0 then
             return "done"
         end
