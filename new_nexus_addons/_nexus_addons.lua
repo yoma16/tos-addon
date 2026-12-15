@@ -66,12 +66,13 @@
 -- 1.2.8 "Team warehouse deposits work again after the KR client update of 2026-11-10 (rev 411246), which made the server reject a deposit aimed at a slot already holding another item. AWH (auto deposit, right-click, Shift+right-click amount), CCH (set, gem and card deposit) and the monster card changer now pick the slot the way the client does - the stack slot of the same item, else a free slot - instead of guessing it from the tab counter"
 -- 1.2.9 "Bug fixes. Framework: a relay-only hook whose handler is not registered this entry (feature turned off, or its init stopped early) now runs the game's original function instead of swallowing the call - this could leave market cabinet collect and channel move doing nothing until the game was restarted; a relayed call nobody picks up within 0.1s also falls back to the original. IP: raid A/S buttons and the Indun List Viewer entry go through the entry stepper (press auto-match only once the window is really open) instead of a fixed 0.3s delay; H entry for dungeons the client now opens server-side (e.g. the earring raid) uses the same request as the game, so auto-match works; the JSR row shows today's boss icon and a tooltip (the panel now asks the server); the 560 Singularity ticket tooltips list the real order (untradable before buying). AWH: a stack in a locked team-warehouse slot is no longer chosen as the deposit slot. Sub Map: changing a setting no longer resets the position, a saved spot with one zero axis is kept, dragging in minimap mode no longer overwrites the normal spot. Sub Slotset: equipment with per-item options (earrings, icor) shows the registered item's own tooltip"
 -- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
+-- 1.3.1 "Game UI update support, part 2 (moved from yomae_menu v1.1.5, confirmed there). Monster Card Changer runs again on the new client in its own window (10 presets, save / equip / remove, keep colours, team warehouse fetch/store) through a card-book engine that swaps all 12 slots with the client card preset TX; it never opens F1, and CCH's MCC linkage works again. Icor manager: [Icor save] opens a save panel inside the list window (same server request as the game, the game window is untouched). Indun List: representative class right-click again (own menu, ChangeRepresentationClass, recorded from UPDATE_REPRESENTATION_CLASS_ICON). Status Point Check: no F1 hook on the new client, open it with the config button. My buffs: no position or lock handle when the HUD editor owns the buff frame. Team warehouse category titles follow the client language. Muteki: the yomae_menu rework (bug fixes B1-B8, settings window rebuilt: current-buff strip to register in one click, one row per buff with expandable options, position mode, buff ids next to names, all-characters option for manual time / skill link; muteki.json kept, normalized on load). CCH: the yomae_menu improvements - five sets, per-set card book (save / equip on take-out / only picked slots / store cards on deposit, the old per-character value copied to each set), draggable settings window that remembers its spot and fits the screen height, Korean messages; the cupole preset link is not ported"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.0"
+local ver = "1.3.1"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -871,11 +872,141 @@ local nexus_old_inv_src = {
 }
 g.old_inv = g.old_inv or {}
 
+-- 분류 제목 번역(v1.3.1, yomae_menu v1.1.5 §T-14 에서 옮김 — 팀 창고 분류 이름이 일본어 · 영어 클라에서도 한국어로 나왔다).
+--   옛 클라는 inven_baseid.ies 를 **클라 언어판 ies 로** 읽어 번역된 제목이 나왔다(옛 inventory.lua:288 · 1107 은 값을 그대로 쓴다 —
+--   Lua 번역 호출이 없다). 새 클라는 그 표를 아예 안 주므로 그 길은 없다 → 한국어 원문 → {일본어, 영어, ClientMessage 키}.
+--   ① 키가 있고 ClMsg(키) 가 **g.lang(클라 언어)의 글자**이면(일본어 = 한글 없음 + 비ASCII, 영어 = ASCII 만) 그것을 쓴다 —
+--      그 언어 클라의 공식 낱말이다. 키 = 한국 클라 xml_lang.ipf/clientmessage.xml 에서 Data 가 원문과 **똑같은** 클래스(96개 중 80개)
+--   ② 아니면 아래 표의 값(yomae_menu 직접 번역 — 일본어 · 영어 클라 사전 파일이 없어 공식 이름과 다를 수 있다). 한국어는 원문 그대로
+--   언어가 바뀌면 g.old_inv_rows() 가 줄 표의 TreeGroupCaption · TreeSSetTitle 을 **제자리에서** 바꾼다(줄 표를 쥐고 있는 쪽 —
+--   팀 창고 — 이 그대로 새 이름을 본다). 원문은 row.caption_kr · row.title_kr
+-- category title translations: Korean source -> {Japanese, English, ClientMessage key}
+local nexus_old_inv_i18n = {
+    ["프리미엄"] = {"プレミアム", "Premium", "Premium"},
+    ["소비"] = {"消費", "Consumables", "Auto__SoBi"},
+    ["장비 강화 소재"] = {"装備強化素材", "Enhancement Materials", "Special"},
+    ["코스튬"] = {"コスチューム", "Costume", "Costume"},
+    ["등 코스튬"] = {"背中コスチューム", "Wing Costume", "Wing"},
+    ["이펙트 코스튬"] = {"エフェクトコスチューム", "Effect Costume", "EffectCostume"},
+    ["가발"] = {"ウィッグ", "Wig", "Wig"},
+    ["헬멧"] = {"ヘルメット", "Helmet", "Helmet"},
+    ["렌즈"] = {"レンズ", "Lens", "Lens"},
+    ["장비"] = {"装備", "Equipment", "Equip"},
+    ["주 무기"] = {"メイン武器", "Main Weapon"},
+    ["보조 무기"] = {"サブ武器", "Sub Weapon"},
+    ["방어구"] = {"防具", "Armor", "Armor"},
+    ["목걸이"] = {"ネックレス", "Necklace", "Neck"},
+    ["팔찌"] = {"ブレスレット", "Bracelet", "Band"},
+    ["헤어 코스튬1"] = {"ヘアコスチューム1", "Hair Costume 1", "Acc1"},
+    ["헤어 코스튬2"] = {"ヘアコスチューム2", "Hair Costume 2", "Acc2"},
+    ["헤어 코스튬3"] = {"ヘアコスチューム3", "Hair Costume 3", "Acc3"},
+    ["암밴드"] = {"アームバンド", "Armband", "Armband"},
+    ["스페셜 코스튬"] = {"スペシャルコスチューム", "Special Costume", "SPCostume"},
+    ["외형 변경 장비"] = {"外形変更装備", "Appearance Change Equipment", "ChangeEquip"},
+    ["장난감"] = {"おもちゃ", "Toy", "Toy"},
+    ["아이템"] = {"アイテム", "Item", "Item"},
+    ["인챈트 쥬얼"] = {"エンチャントジュエル", "Enchant Jewel", "Jewel"},
+    ["큐브"] = {"キューブ", "Cube", "Cube"},
+    ["팝업북"] = {"ポップアップブック", "Pop-up Book", "PopUp"},
+    ["오르골"] = {"オルゴール", "Music Box", "Orgel"},
+    ["젬"] = {"ジェム", "Gem", "Gem"},
+    ["젬 연마제"] = {"ジェム研磨剤", "Gem Abrasive", "GemAddExp"},
+    ["레드 젬"] = {"レッドジェム", "Red Gem", "GemRed"},
+    ["그린 젬"] = {"グリーンジェム", "Green Gem", "GemGreen"},
+    ["블루 젬"] = {"ブルージェム", "Blue Gem", "GemBlue"},
+    ["옐로우 젬"] = {"イエロージェム", "Yellow Gem", "GemYellow"},
+    ["화이트 젬"] = {"ホワイトジェム", "White Gem", "GemWhite"},
+    ["스킬 젬"] = {"スキルジェム", "Skill Gem", "GemSkill"},
+    ["카드"] = {"カード", "Card", "Card"},
+    ["카드첩"] = {"カードアルバム", "Card Album", "Summon"},
+    ["강화용 카드"] = {"強化用カード", "Enhancement Card", "CardAddExp"},
+    ["가디스 카드"] = {"ゴッデスカード", "Goddess Card", "CardGoddess"},
+    ["레전드 카드"] = {"レジェンドカード", "Legend Card", "CardLeg"},
+    ["그린 카드"] = {"グリーンカード", "Green Card", "CardGreen"},
+    ["레드 카드"] = {"レッドカード", "Red Card", "CardRed"},
+    ["블루 카드"] = {"ブルーカード", "Blue Card", "CardBlue"},
+    ["퍼플 카드"] = {"パープルカード", "Purple Card", "CardPurple"},
+    ["재료"] = {"材料", "Materials", "Material"},
+    ["스킬 재료"] = {"スキル材料", "Skill Materials", "MiscSkill"},
+    ["아이커"] = {"アイコル", "Icor", "Icor"},
+    ["광물"] = {"鉱物", "Minerals", "Mineral"},
+    ["기본"] = {"基本", "Basic"},
+    ["기타"] = {"その他", "Etc", "Etc"},
+    ["퀘스트"] = {"クエスト", "Quest", "Quest"},
+    ["컬렉션"] = {"コレクション", "Collection", "Collection"},
+    ["제작서"] = {"製作書", "Recipe", "Recipe"},
+    ["무기"] = {"武器", "Weapon", "Weapon"},
+    ["장신구"] = {"アクセサリー", "Accessory", "Accessory"},
+    ["컴패니언장비"] = {"コンパニオン装備", "Companion Equipment"},
+    ["사용안함[인벤에서 안보임]"] = {"未使用[インベントリに非表示]", "Unused [hidden in inventory]"},
+    ["인장"] = {"印章", "Seal", "Seal"},
+    ["인형"] = {"人形", "Doll", "Doll"},
+    ["아츠"] = {"アーツ", "Arts", "HiddenAbility"},
+    ["미식별"] = {"未識別", "Unidentified"},
+    ["전집"] = {"全集", "Complete Collection"},
+    ["신비한 서: 소드맨"] = {"神秘の書: ソードマン", "Mysterious Book: Swordsman", "Swordbook"},
+    ["신비한 서: 위저드"] = {"神秘の書: ウィザード", "Mysterious Book: Wizard", "Wizardbook"},
+    ["신비한 서: 클레릭"] = {"神秘の書: クレリック", "Mysterious Book: Cleric", "Clericbook"},
+    ["신비한 서: 스카우트"] = {"神秘の書: スカウト", "Mysterious Book: Scout", "Scoutbook"},
+    ["신비한 서: 아처"] = {"神秘の書: アーチャー", "Mysterious Book: Archer", "Archerbook"},
+    ["길드 하우징"] = {"ギルドハウジング", "Guild Housing"},
+    ["조경"] = {"造園", "Landscaping"},
+    ["시설"] = {"施設", "Facilities"},
+    ["계약서"] = {"契約書", "Contracts"},
+    ["책"] = {"本", "Book", "Book"},
+    ["스킨"] = {"スキン", "Skin", "Skin"},
+    ["개인 하우징"] = {"個人ハウジング", "Personal Housing"},
+    ["가구"] = {"家具", "Furniture"},
+    ["카펫"] = {"カーペット", "Carpet"},
+    ["벽장식"] = {"壁飾り", "Wall Decoration"},
+    ["아크"] = {"アーク", "Ark", "Ark"},
+    ["디자인 컷"] = {"デザインカット", "Design Cut"},
+    ["어시스터"] = {"アシスター", "Assister"},
+    ["성물"] = {"聖物", "Relic"},
+    ["시안 젬"] = {"シアンジェム", "Cyan Gem", "Gem_Relic_Cyan"},
+    ["마젠타 젬"] = {"マゼンタジェム", "Magenta Gem", "Gem_Relic_Magenta"},
+    ["블랙 젬"] = {"ブラックジェム", "Black Gem", "Gem_Relic_Black"},
+    ["비전"] = {"秘伝", "Arcane", "Arcane"},
+    ["에테르 젬"] = {"エーテルジェム", "Aether Gem", "Gem_Aether"},
+    ["귀걸이"] = {"イヤリング", "Earring", "Earring"},
+    ["비약 연성술"] = {"秘薬錬成術", "Pharmacy", "Pharmacy"},
+    ["첨가물"] = {"添加物", "Additive", "Additive"},
+    ["조제법"] = {"調合法", "Pharmacy Recipe", "PharmacyRecipe"},
+    ["코어"] = {"コア", "Core", "Core"},
+    ["고고학"] = {"考古学", "Archeology", "Archeology"},
+    ["유물"] = {"遺物", "Artifact", "ArcRelic"},
+    ["유물 관리"] = {"遺物管理", "Artifact Management", "ArcManagement"},
+    ["탐사·포탈"] = {"探査・ポータル", "Exploration · Portal", "ArcPortal"},
+    ["발굴 재료"] = {"発掘材料", "Excavation Materials", "ArcMaterial"},
+    ["기타 (분류 없음)"] = {"その他 (分類なし)", "Etc (uncategorized)"}
+}
+
+-- 한국어 원문 → 지금 언어(g.lang: "kr" / "Japanese" / 그 외 = 영어). 표에 없으면 원문
+local function nexus_old_inv_tr(kr)
+    local e = nexus_old_inv_i18n[kr]
+    if e == nil or g.lang == "kr" then
+        return kr
+    end
+    local jp = (g.lang == "Japanese")
+    if e[3] ~= nil then
+        local ok, s = pcall(ClMsg, e[3])
+        if ok and type(s) == "string" and s ~= "" and s ~= e[3] then
+            local hangul = string.find(s, "[\234-\237]") ~= nil
+            local ascii = string.find(s, "[\128-\255]") == nil
+            if (jp and not hangul and not ascii) or (not jp and ascii) then
+                return s
+            end
+        end
+    end
+    return jp and e[1] or e[2]
+end
+
 -- 표 전체(옛 표시 순서, 마지막 줄 = "기타 (분류 없음)"). 줄 = {ClassID, BaseID, ClassName, TreeGroup, TreeGroupCaption,
 -- TreeSSetTitle, InvenTabName, MergedTreeTitle, slotset(= "sset_…"), unknown(마지막 줄만 true)}
 function g.old_inv_rows()
     local st = g.old_inv
     if st.rows then
+        g.old_inv_lang(st)
         return st.rows
     end
     local rows, by_name = {}, {}
@@ -890,6 +1021,8 @@ function g.old_inv_rows()
                 TreeGroup = group,
                 TreeGroupCaption = caption,
                 TreeSSetTitle = title,
+                caption_kr = caption,
+                title_kr = title,
                 InvenTabName = tab,
                 MergedTreeTitle = merged,
                 slotset = "sset_" .. (merged ~= "NO" and merged or name)
@@ -906,6 +1039,8 @@ function g.old_inv_rows()
         TreeGroup = "Material",
         TreeGroupCaption = material and material.TreeGroupCaption or "Material",
         TreeSSetTitle = "기타 (분류 없음)",
+        caption_kr = material and material.caption_kr or "Material",
+        title_kr = "기타 (분류 없음)",
         InvenTabName = "Etc",
         MergedTreeTitle = "NO",
         slotset = "sset_Nexus_Unsorted",
@@ -913,7 +1048,20 @@ function g.old_inv_rows()
     }
     rows[#rows + 1] = unknown
     st.rows, st.by_name, st.unknown = rows, by_name, unknown
+    g.old_inv_lang(st)
     return rows
+end
+
+-- 언어가 바뀌었으면 줄 표의 제목을 제자리에서 바꾼다(위 nexus_old_inv_tr). g.lang 이 아직 없으면(core 가 넘겨주기 전) 원문 그대로
+function g.old_inv_lang(st)
+    if st.lang == g.lang or g.lang == nil then
+        return
+    end
+    st.lang = g.lang
+    for _, row in ipairs(st.rows) do
+        row.TreeGroupCaption = nexus_old_inv_tr(row.caption_kr)
+        row.TreeSSetTitle = nexus_old_inv_tr(row.title_kr)
+    end
 end
 
 -- 아이템의 분류 이름(Weapon_Sword · Consume_Cube · Misc_Special …). 분류가 없으면 nil
@@ -1563,9 +1711,9 @@ g._nexus_addons_trans = {
         kr = "{ol}마켓에서의 거래 내역 표시"
     },
     ["monster_card_changer"] = {
-        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入{nl}{#FFCC00}※ゲームUI改編パッチ(カードプリセットがF1へ移動)の後は停止中",
-        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out{nl}{#FFCC00}* Paused after the game UI update (card presets moved into F1)",
-        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입{nl}{#FFCC00}※게임 UI 개편 패치(카드 프리셋이 F1 로 이동) 뒤로는 쉬는 중"
+        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入{nl}{#FFCC00}※ゲームUI改編パッチ後: 街でインベントリ題名行のMCCボタン → 専用画面(プリセット10個 · 保存 · 装着 · 解除 · 色維持)",
+        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out{nl}{#FFCC00}* After the game UI update: MCC button on the inventory title row (in town) -> own window (10 presets, save, equip, remove, keep colours)",
+        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입{nl}{#FFCC00}※게임 UI 개편 패치 뒤: 마을에서 인벤 제목 줄의 MCC 버튼 → 전용 창(프리셋 10개 · 저장 · 장착 · 해제 · 색 유지)"
     },
     ["my_buffs_control"] = {
         ja = "{ol}バフ欄を移動可能にして、選択したバフを非表示にします{nl}街では動作しません",
@@ -1623,9 +1771,9 @@ g._nexus_addons_trans = {
         kr = "{ol}ebisuke님 제작{nl}벨니스 랭킹을 숨깁니다{nl}TAB 키를 누르면 랭킹 표시"
     },
     ["status_point_check"] = {
-        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示{nl}{#FFCC00}※ゲームUI改編パッチ(ステータス画面の作り直し)の後はボタンが出ません",
-        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points{nl}{#FFCC00}* No button after the game UI update (the status window was rebuilt)",
-        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시{nl}{#FFCC00}※게임 UI 개편 패치(스탯 창 재설계) 뒤로는 버튼이 나오지 않음"
+        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示{nl}{#FFCC00}※ゲームUI改編パッチ後はF1にボタンが出ません → この一覧の設定ボタンで開きます",
+        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points{nl}{#FFCC00}* No F1 button after the game UI update -> open it with the settings button in this list",
+        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시{nl}{#FFCC00}※게임 UI 개편 패치 뒤로는 F1 에 버튼이 없음 → 이 목록의 설정 버튼으로 열기"
     },
     ["another_warehouse"] = {
         ja = "{ol}ebisukeさん作成{nl}チーム倉庫改造アドオンの保守改造版",
@@ -1648,9 +1796,9 @@ g._nexus_addons_trans = {
         kr = "{ol}챌린지나 레이드에 진입할 때 지원 패널을 표시합니다"
     },
     ["muteki"] = {
-        ja = "{ol}writ312さん作成{nl}バフ表示をわかりやすく",
-        etc = "{ol}Created by writ312{nl}Improve the clarity of the buff display",
-        kr = "{ol}writ312님 제작{nl}버프 표시를 이해하기 쉽게 만드세요"
+        ja = "{ol}writ312さん作成{nl}選んだバフ・デバフの残り時間をゲージやアイコンで表示します{nl}設定で今かかっているバフのアイコンを押すと登録されます",
+        etc = "{ol}Created by writ312{nl}Shows the remaining time of chosen buffs / debuffs as gauges or icons{nl}In the settings, click an icon of a buff you have now to register it",
+        kr = "{ol}writ312님 제작{nl}고른 버프 · 디버프의 남은 시간을 게이지나 아이콘으로 보여줍니다{nl}설정에서 지금 걸려 있는 버프의 아이콘을 누르면 등록됩니다"
     },
     ["indun_list_viewer"] = {
         ja = "{ol}レイドのクリア状況を一覧表示{nl}Indun Panelの戻るボタン左クリックでも表示",
@@ -6591,7 +6739,7 @@ function Cc_helper_save_settings()
     g.save_lua(g.cc_helper_path, g.cc_helper_settings)
 end
 
-g.cc_helper_set_count = 3
+g.cc_helper_set_count = 5 -- v1.3.1(yomae_menu v1.1.3): 3 → 5. 옛 저장의 1~3 은 그대로, 4 · 5 는 빈 세트로 생긴다
 
 -- Ensure the multi-set structure exists and keep char_data.items as a live
 -- alias to the currently selected set's items (minimizes changes elsewhere).
@@ -6614,6 +6762,16 @@ function Cc_helper_ensure_sets(char_data)
         if not char_data.sets[s].items then
             char_data.sets[s].items = {}
         end
+        if type(char_data.sets[s].cards) ~= "table" then
+            char_data.sets[s].cards = {} -- 카드첩 12칸 / card book slots
+        end
+        -- v1.1.3 §4(주인 결정 "세트별로 바꾸기 (지금 값은 모든 세트에 복사)"): "넣기를 누르면 카드도 창고로" 는 세트마다 따로다.
+        --   옛 저장에는 캐릭터 값(char_data.cardbook_put)만 있다 → 값이 없는 세트에 그 값을 복사하고,
+        --   아래에서 캐릭터 값을 지운다. 그 뒤로는 세트 값만 읽는다
+        -- per set now: a set without a value inherits the old per-character one, which is dropped right after
+        if char_data.sets[s].cardbook_put == nil then
+            char_data.sets[s].cardbook_put = char_data.cardbook_put or 0
+        end
         for _, key in ipairs(g.cc_helper_item_keys) do
             if not char_data.sets[s].items[key] then
                 char_data.sets[s].items[key] = {
@@ -6626,6 +6784,7 @@ function Cc_helper_ensure_sets(char_data)
             end
         end
     end
+    char_data.cardbook_put = nil -- v1.1.3 §4: 세트로 옮겼다 / moved into the sets above
     if not char_data.current or char_data.current < 1 or char_data.current > g.cc_helper_set_count then
         char_data.current = 1
     end
@@ -6859,7 +7018,7 @@ end
 function Cc_helper_setting_deposit()
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if not accountwarehouse or accountwarehouse:IsVisible() == 0 then
-        ui.SysMsg(g.lang == "Japanese" and "倉庫を開いてください" or "Open the warehouse first")
+        ui.SysMsg(Indun_panel_entry_t("팀 창고를 먼저 열어 주세요", "倉庫を開いてください", "Open the warehouse first"))
         return
     end
     local in_btn = GET_CHILD(accountwarehouse, "cch_in_btn")
@@ -6874,7 +7033,7 @@ end
 function Cc_helper_setting_equip()
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if not accountwarehouse or accountwarehouse:IsVisible() == 0 then
-        ui.SysMsg(g.lang == "Japanese" and "倉庫を開いてください" or "Open the warehouse first")
+        ui.SysMsg(Indun_panel_entry_t("팀 창고를 먼저 열어 주세요", "倉庫を開いてください", "Open the warehouse first"))
         return
     end
     local out_btn = GET_CHILD(accountwarehouse, "cch_out_btn")
@@ -6889,10 +7048,10 @@ end
 -- step log of CCH runs ([cch] lines in debug_log.txt); repeated ticks only when the state changes
 function Cc_helper_log(msg)
     g.cch_log_n = (g.cch_log_n or 0) + 1
-    if g.cch_log_n > 300 then
-        return -- 세션(게임 실행)마다 300줄까지 / capped per session
+    if g.cch_log_n > 600 then
+        return -- 세션(게임 실행)마다 600줄까지
     end
-    g.log_to_file("[cch] " .. tostring(msg) .. (g.cch_log_n == 300 and " (log muted for this session)" or ""))
+    g.log_to_file("[cch] " .. tostring(msg) .. (g.cch_log_n == 600 and " (log muted for this session)" or ""))
 end
 
 function Cc_helper_log_once(key, msg)
@@ -7101,18 +7260,14 @@ function Cc_helper_inventory_btn_init()
     setting:SetText("{img config_button_normal 30 30}")
     setting:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_init")
     setting:SetEventScript(ui.RBUTTONUP, "Cc_helper_toggle_settings")
-    setting:SetTextTooltip(g.lang == "Japanese" and
-                               "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替" or
-                               "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle")
+    setting:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}좌클릭: 설정{nl}우클릭: 에코 모드 전환", "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替", "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle"))
     setting:ShowWindow(1)
     local eco = setting:CreateOrGetControl("richtext", "eco", 7, 7, 30, 30)
     AUTO_CAST(eco)
     eco:SetText(g.cc_helper_settings.etc.eco == 1 and "{ol}{s10}{#FF0000}eco" or "")
     eco:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_init")
     eco:SetEventScript(ui.RBUTTONUP, "Cc_helper_toggle_settings")
-    eco:SetTextTooltip(g.lang == "Japanese" and
-                           "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替" or
-                           "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle")
+    eco:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}좌클릭: 설정{nl}우클릭: 에코 모드 전환", "{ol}[CCH]{nl}左クリック: 設定{nl}右クリック: エコモード切替", "{ol}[CCH]{nl}Left Click: Settings{nl}Right Click: Eco Mode Toggle"))
     eco:ShowWindow(1)
     local accountwarehouse = ui.GetFrame("accountwarehouse")
     if accountwarehouse:IsVisible() == 1 then
@@ -7121,8 +7276,7 @@ function Cc_helper_inventory_btn_init()
         in_btn:SetText("{img in_arrow 20 20}")
         in_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_putitem")
         in_btn:SetSkinName("test_pvp_btn")
-        in_btn:SetTextTooltip(g.lang == "Japanese" and "{ol}[CCH]{nl}装備を外して倉庫へ搬入します" or
-                                  "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse")
+        in_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}장비를 벗어 창고에 넣습니다", "{ol}[CCH]{nl}装備を外して倉庫へ搬入します", "{ol}[CCH]{nl}The equipment is removed{nl}and brought into the warehouse"))
         in_btn:ShowWindow(1)
         local out_btn = inventory:CreateOrGetControl("button", "cch_out_btn", out_x, out_y, 30, 30)
         AUTO_CAST(out_btn)
@@ -7130,23 +7284,29 @@ function Cc_helper_inventory_btn_init()
         out_btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_take_item")
         out_btn:SetEventScript(ui.RBUTTONUP, "Cc_helper_take_item_context")
         out_btn:SetSkinName("test_pvp_btn")
-        out_btn:SetTextTooltip(g.lang == "Japanese" and
-                                   "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択" or
-                                   "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set")
+        out_btn:SetTextTooltip(Indun_panel_entry_t("{ol}[CCH]{nl}창고에서 꺼내 장착합니다{nl}좌클릭: 지금 세트 / 우클릭: 세트 선택", "{ol}[CCH]{nl}倉庫から搬出して装備します{nl}左クリック: 現在のセット / 右クリック: セット選択", "{ol}[CCH]{nl}It is carried out from the warehouse and equipped{nl}Left: current set / Right: choose set"))
         out_btn:ShowWindow(1)
     end
 end
 
 function Cc_helper_setting_tab_create(cch_setting)
     local cur = g.cc_helper_settings[g.cid].current or 1
+    -- v1.1.3: 탭은 제목(x 110 부터)과 닫기 버튼(x 280 부터) 사이를 세트 수로 나눠 쓴다.
+    --   3개일 때는 48 간격 · 너비 46 이었고, 그대로 4개를 놓으면 마지막 탭(254~300)이 닫기 버튼과 겹친다.
+    --   4개(42 간격 · 너비 40, 끝 276)는 주인 인게임 확인에서 "set4 랑 x 버튼이 붙어 있다" 였다.
+    --   → 5개: 쓸 폭을 160 으로 줄여 닫기 버튼 앞에 12px 을 비우고, 글자를 "Set1" 대신 "1" 로 줄였다(주인 허락).
+    --     32 간격 · 너비 30 (110 · 142 · 174 · 206 · 238, 끝 268). 창 크기(310)는 그대로다 —
+    --     창을 넓히면 안쪽 컨트롤(전부 너비 290 기준 고정 좌표)의 오른쪽이 빈다
+    -- tabs share 160px between the title and the close button, leaving a 12px gap before the close button
+    local pitch = math.min(48, math.floor(160 / g.cc_helper_set_count))
     for n = 1, g.cc_helper_set_count do
-        local tab = cch_setting:CreateOrGetControl("button", "cch_set_tab_" .. n, 110 + (n - 1) * 48, 13, 46, 26)
+        local tab = cch_setting:CreateOrGetControl("button", "cch_set_tab_" .. n, 110 + (n - 1) * pitch, 13, pitch - 2, 26)
         AUTO_CAST(tab)
-        tab:SetText(string.format("{ol}Set%d", n))
+        tab:SetText(string.format("{ol}%d", n))
         tab:SetSkinName(n == cur and "test_pvp_btn" or "test_gray_button")
         tab:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_switch_set")
         tab:SetEventScriptArgNumber(ui.LBUTTONUP, n)
-        tab:SetTextTooltip(g.lang == "Japanese" and "{ol}編集するセットを選択" or "{ol}Select set to edit")
+        tab:SetTextTooltip(string.format("{ol}Set%d{nl}", n) .. Indun_panel_entry_t("편집할 세트 선택", "編集するセットを選択", "Select set to edit"))
     end
 end
 
@@ -7161,15 +7321,20 @@ function Cc_helper_setting_frame_init(frame)
     cch_setting = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. "cch_setting", 0, 0, 0, 0)
     AUTO_CAST(cch_setting)
     cch_setting:RemoveAllChild()
-    cch_setting:SetSkinName("test_frame_low")
+    cch_setting:SetSkinName("bg2")
+    cch_setting:SetAlpha(110)
+    cch_setting:SetTitleBarSkin("None")
     cch_setting:SetLayerLevel(93)
-    cch_setting:SetGravity(ui.RIGHT, ui.TOP)
-    local rect = cch_setting:GetMargin()
-    cch_setting:SetMargin(rect.left - rect.left, rect.top - rect.top + 370,
-        rect.right == 0 and rect.right + 510 or rect.right, rect.bottom)
-    cch_setting:Resize(310, 520)
+    -- v1.3.1(yomae_menu v1.0.42 에서): 오른쪽 위 고정(SetGravity RIGHT + 여백 370/510)을 없앴다 → 끌어서 옮기고 자리를 기억한다.
+    --   자리 · 높이는 내용이 다 만들어진 뒤 Cc_helper_setting_place 가 잡는다
+    -- 🔴 yomae_menu v1.0.43: SetGravity(LEFT, TOP) + SetMargin(0, 0, 0, 0) 을 부르면 창 내용이 안 나왔다.
+    --    정렬 · 여백은 건드리지 않고 EnableMove(1) + SetPos 만 한다. 새 프레임의 기본 정렬이 왼쪽 위다
+    -- no gravity or margin calls: EnableMove + SetPos only (the default alignment of a new frame is top-left)
+    cch_setting:Resize(310, 580) -- 카드첩 줄만큼 늘림. 실제 높이는 Cc_helper_cardbook_ui 가 다시 잡는다(v1.0.46: 800)
     cch_setting:SetTitleBarSkin("None")
     cch_setting:EnableHittestFrame(1)
+    cch_setting:EnableMove(1)
+    cch_setting:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_end_drag") -- 끌어 놓은 자리 저장 / remember the spot
     local title_text = cch_setting:CreateOrGetControl("richtext", "title_text", 20, 15, 50, 30)
     AUTO_CAST(title_text)
     title_text:SetText("{ol}CCH config")
@@ -7181,46 +7346,39 @@ function Cc_helper_setting_frame_init(frame)
     close:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_frame_close")
     local gbox = cch_setting:CreateOrGetControl("groupbox", "gbox", 10, 40, 0, 0)
     AUTO_CAST(gbox)
-    gbox:SetSkinName("test_frame_midle_light")
+    gbox:SetSkinName("blackbox_op_50")
     local deposit = gbox:CreateOrGetControl("button", "cch_set_deposit", 4, 10, 54, 30)
     AUTO_CAST(deposit)
-    deposit:SetText(g.lang == "Japanese" and "{ol}収納" or "{ol}Store")
+    deposit:SetText(Indun_panel_entry_t("{ol}넣기", "{ol}収納", "{ol}Store"))
     deposit:SetSkinName("test_pvp_btn")
     deposit:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_deposit")
-    deposit:SetTextTooltip(g.lang == "Japanese" and "{ol}装備を外して倉庫へ搬入します" or
-                               "{ol}Unequip and store into the warehouse")
+    deposit:SetTextTooltip(Indun_panel_entry_t("{ol}장비를 벗어 창고에 넣습니다", "{ol}装備を外して倉庫へ搬入します", "{ol}Unequip and store into the warehouse"))
     local save_delete = gbox:CreateOrGetControl("button", "save_delete", 61, 10, 54, 30)
     AUTO_CAST(save_delete)
     save_delete:SetText("{ol}delete")
     save_delete:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_delete")
-    save_delete:SetTextTooltip(g.lang == "Japanese" and "{ol}コピー用の設定を削除します" or
-                                   "{ol}Delete settings for copying")
+    save_delete:SetTextTooltip(Indun_panel_entry_t("{ol}복사용으로 저장한 설정을 삭제합니다", "{ol}コピー用の設定を削除します", "{ol}Delete settings for copying"))
     local save = gbox:CreateOrGetControl("button", "save", 118, 10, 54, 30)
     AUTO_CAST(save)
     save:SetText("{ol}save")
     save:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_save")
-    save:SetTextTooltip(g.lang == "Japanese" and "{ol}このキャラの設定をコピー用に保存します" or
-                            "{ol}Save this character settings for copying")
+    save:SetTextTooltip(Indun_panel_entry_t("{ol}이 캐릭터의 설정을 복사용으로 저장합니다", "{ol}このキャラの設定をコピー用に保存します", "{ol}Save this character settings for copying"))
     local copy = gbox:CreateOrGetControl("button", "copy", 175, 10, 54, 30)
     AUTO_CAST(copy)
     copy:SetText("{ol}copy")
     copy:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_copy")
-    copy:SetTextTooltip(g.lang == "Japanese" and "{ol}コピー用の設定を適用します" or
-                            "{ol}Applies the settings for copying")
+    copy:SetTextTooltip(Indun_panel_entry_t("{ol}복사용으로 저장한 설정을 적용합니다", "{ol}コピー用の設定を適用します", "{ol}Applies the settings for copying"))
     local equip = gbox:CreateOrGetControl("button", "cch_set_equip", 232, 10, 54, 30)
     AUTO_CAST(equip)
-    equip:SetText(g.lang == "Japanese" and "{ol}装着" or "{ol}Equip")
+    equip:SetText(Indun_panel_entry_t("{ol}장착", "{ol}装着", "{ol}Equip"))
     equip:SetSkinName("test_pvp_btn")
     equip:SetEventScript(ui.LBUTTONUP, "Cc_helper_setting_equip")
-    equip:SetTextTooltip(g.lang == "Japanese" and "{ol}表示中のセットを装着します" or
-                             "{ol}Equip the currently shown set")
+    equip:SetTextTooltip(Indun_panel_entry_t("{ol}지금 보이는 세트를 장착합니다", "{ol}表示中のセットを装着します", "{ol}Equip the currently shown set"))
     if g.settings.monster_card_changer.use == 1 then
         local mccuse = gbox:CreateOrGetControl("checkbox", "mccuse", 10, 375, 25, 25)
         AUTO_CAST(mccuse)
-        mccuse:SetText(g.lang == "Japanese" and "{ol}MCC 連携" or "{ol}MCC Linkage")
-        mccuse:SetTextTooltip(g.lang == "Japanese" and
-                                  "{ol}チェックを入れると[Monster Card Changer]と連携します{nl}各キャラクター個別設定" or
-                                  "{ol}If checked, it will work with [Monster Card Changer]{nl}Individual Character Settings")
+        mccuse:SetText(Indun_panel_entry_t("{ol}MCC 연동", "{ol}MCC 連携", "{ol}MCC Linkage"))
+        mccuse:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 [몬스터 카드 프리셋 관리]와 연동합니다{nl}캐릭터마다 따로 설정", "{ol}チェックを入れると[Monster Card Changer]と連携します{nl}各キャラクター個別設定", "{ol}If checked, it will work with [Monster Card Changer]{nl}Individual Character Settings"))
         mccuse:SetCheck(g.cc_helper_settings[g.cid].mcc)
         mccuse:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     else
@@ -7228,10 +7386,8 @@ function Cc_helper_setting_frame_init(frame)
     end
     local agmuse = gbox:CreateOrGetControl("checkbox", "agmuse", 10, 405, 25, 25)
     AUTO_CAST(agmuse)
-    agmuse:SetText(g.lang == "Japanese" and "{ol}エーテルジェム" or "{ol}Aether Gem")
-    agmuse:SetTextTooltip(g.lang == "Japanese" and
-                              "{ol}チェックを入れるとエーテルジェムも着脱します{nl}各キャラクター個別設定" or
-                              "{ol}If checked, Aethergems will also be equipped/unequipped{nl}Individual Character Settings")
+    agmuse:SetText(Indun_panel_entry_t("{ol}에테르젬", "{ol}エーテルジェム", "{ol}Aether Gem"))
+    agmuse:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 에테르젬도 같이 끼우고 뺍니다{nl}캐릭터마다 따로 설정", "{ol}チェックを入れるとエーテルジェムも着脱します{nl}各キャラクター個別設定", "{ol}If checked, Aethergems will also be equipped/unequipped{nl}Individual Character Settings"))
     agmuse:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     agmuse:SetCheck(g.cc_helper_settings[g.cid].agm)
     local agm_on_off = gbox:CreateOrGetControl("picture", "use_toggle", agmuse:GetWidth() + 10, 405, 60, 25)
@@ -7240,25 +7396,82 @@ function Cc_helper_setting_frame_init(frame)
     agm_on_off:SetEnableStretch(1)
     agm_on_off:EnableHitTest(1)
     local tooltip_text =
-        g.lang == "Japanese" and "{ol}ONにするとエーテルジェム着脱時に確認します" or
-            "{ol}If ON, confirmation will be required{nl}when equipping/unequipping Aethergems"
+        Indun_panel_entry_t("{ol}켜면 에테르젬을 끼우고 뺄 때 확인합니다", "{ol}ONにするとエーテルジェム着脱時に確認します", "{ol}If ON, confirmation will be required{nl}when equipping/unequipping Aethergems")
     agm_on_off:SetTextTooltip(tooltip_text)
     agm_on_off:SetEventScript(ui.LBUTTONUP, "Cc_helper_toggle_settings")
     local all_agm = gbox:CreateOrGetControl("checkbox", "all_agm", 10, 435, 25, 25)
     AUTO_CAST(all_agm)
-    all_agm:SetText(g.lang == "Japanese" and "{ol}エーテルジェム 全体停止" or "{ol}Aether Gem All Stop")
-    all_agm:SetTextTooltip(g.lang == "Japanese" and
-                               "{ol}チェックを入れると、全てのキャラの{nl}エーテルジェム関係の動作をストップします" or
-                               "{ol}If checked, stops all ether gem-related actions for all characters")
+    all_agm:SetText(Indun_panel_entry_t("{ol}에테르젬 전체 정지", "{ol}エーテルジェム 全体停止", "{ol}Aether Gem All Stop"))
+    all_agm:SetTextTooltip(Indun_panel_entry_t("{ol}체크하면 모든 캐릭터의{nl}에테르젬 관련 동작을 멈춥니다", "{ol}チェックを入れると、全てのキャラの{nl}エーテルジェム関係の動作をストップします", "{ol}If checked, stops all ether gem-related actions for all characters"))
     all_agm:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
     all_agm:SetCheck(g.cc_helper_settings.etc.agm_stop) --
     local pet_select = gbox:CreateOrGetControl("button", "pet_select", 180, 375, 100, 30)
     AUTO_CAST(pet_select)
     pet_select:SetText("{ol}pet select")
     pet_select:SetEventScript(ui.LBUTTONUP, "Cc_helper_context_pet")
+    -- v1.1.0 §4: 카드 영역이 커졌다 → 거기서 에러가 나도 창의 나머지는 보이게 한다(v1.0.42 의 빈 창을 되풀이하지 않는다)
+    -- the card area is big now: an error inside it must not blank the rest of the window
+    local card_ok, card_err = pcall(Cc_helper_cardbook_ui, gbox)
+    if not card_ok then
+        pcall(g.log_to_file, "[cch] card area ERROR " .. tostring(card_err))
+    end
+    -- 🔴 v1.0.43: 안쪽 상자 크기는 v1.0.41 과 같은 줄로 **먼저** 잡는다. 자리 잡기는 그 뒤에 pcall 로 —
+    --    자리 잡기가 실패해도 내용은 보여야 한다(v1.0.42 는 이 줄을 자리 잡기 함수 안으로 옮겼었다)
+    -- the content box is sized first, exactly as in v1.0.41; placement can no longer take the content down with it
     gbox:Resize(cch_setting:GetWidth() - 20, cch_setting:GetHeight() - 50)
+    local placed, place_err = pcall(Cc_helper_setting_place, cch_setting, gbox)
     cch_setting:ShowWindow(1)
+    pcall(g.log_to_file, string.format("[cch] setting frame %dx%d at %d,%d gbox %dx%d place=%s", cch_setting:GetWidth(),
+        cch_setting:GetHeight(), cch_setting:GetX(), cch_setting:GetY(), gbox:GetWidth(), gbox:GetHeight(),
+        placed and "ok" or tostring(place_err)))
     Cc_helper_slot_create_reserve(cch_setting, gbox)
+end
+
+-- v1.0.42(주인 제보: "아래 카드첩 나오는 게 게임 메뉴 아이콘들하고 겹친다"): 창 높이와 자리를 화면에 맞춘다.
+--   · 높이: 내용 높이(v1.0.46: 800)가 "화면 높이 - 80" 을 넘을 때만 줄인다(레이드 전 의식 설정창과 같은 기준).
+--     줄어들면 안쪽 상자(gbox)가 스크롤된다(groupbox 의 기본 동작 — 스크롤 설정은 건드리지 않는다)
+--   · 자리: core YM_win_pos — 끌어 놓은 자리를 기억하고, 화면 밖이면 기본 자리로 되돌린다.
+--     기본 자리 = 예전 자리(인벤토리 왼쪽, 위에서 370). 예전에는 오른쪽 여백 510 으로 잡았다
+--   · 그 뒤 아래쪽이 "화면 높이 - 80" 을 넘으면 넘는 만큼 위로 올린다(저장값은 건드리지 않는다 →
+--     "고른 칸만"을 끄면 원래 자리로 돌아온다). 이 창은 체크를 누를 때마다 다시 그려지므로 매번 맞춰진다
+-- 🔴 v1.0.43: v1.0.42 에서 창 내용이 안 나왔다. 그 판이 새로 부른 것 중 다른 창에서 검증되지 않은 것 —
+--    gbox:EnableScrollBar(자식을 만든 뒤) · 크기가 그대로인데 다시 Resize · 제목 EnableHitTest(0) — 를 전부 뺐다.
+--    문서: .claude/docs/changelog-2026-12-11-v1.0.43-cch-blank-fix.md
+-- fit the height to the screen, restore the dragged spot, then lift the window clear of the bottom menu
+function Cc_helper_setting_place(cch_setting, gbox)
+    local w = cch_setting:GetWidth()
+    local h = cch_setting:GetHeight()
+    local sh = tonumber(ui.GetClientInitialHeight()) or 1080
+    local limit = sh - 80
+    if h > limit and limit >= 200 then
+        h = limit
+        cch_setting:Resize(w, h)
+        gbox:Resize(w - 20, h - 50)
+    end
+    local def_x = (tonumber(ui.GetClientInitialWidth()) or 1920) - 510 - w
+    local inventory = ui.GetFrame("inventory")
+    if inventory and inventory:IsVisible() == 1 and inventory:GetX() >= w then
+        def_x = inventory:GetX() - w
+    end
+    -- 저장한 자리(끌어 놓으면 저장) → 없으면 인벤 왼쪽 / saved spot, else left of the inventory
+    local etc = g.cc_helper_settings.etc or {}
+    local sw = tonumber(ui.GetClientInitialWidth()) or 1920
+    local x = tonumber(etc.win_x) or math.max(0, def_x)
+    x = math.max(0, math.min(x, sw - w))
+    cch_setting:SetPos(x, math.max(0, tonumber(etc.win_y) or 370))
+    local y = cch_setting:GetY()
+    if y + h > limit then
+        cch_setting:SetPos(cch_setting:GetX(), math.max(0, limit - h))
+    end
+end
+
+function Cc_helper_setting_end_drag(frame)
+    local etc = g.cc_helper_settings.etc
+    if not etc then
+        return
+    end
+    etc.win_x, etc.win_y = frame:GetX(), frame:GetY()
+    Cc_helper_save_settings()
 end
 
 function Cc_helper_slot_create_reserve(cch_setting, gbox)
@@ -7466,6 +7679,11 @@ function Cc_helper_check_settings(frame, ctrl)
         g.cc_helper_settings.etc.wh_close = ctrl:IsChecked()
     elseif ctrl_name == "mccuse" then
         g.cc_helper_settings[g.cid].mcc = ctrl:IsChecked()
+    elseif ctrl_name == "cardbook_put" then
+        -- v1.1.3 §4: 지금 보이는 세트의 값 / the set being shown
+        local cd = g.cc_helper_settings[g.cid]
+        Cc_helper_ensure_sets(cd)
+        cd.sets[cd.current].cardbook_put = ctrl:IsChecked()
     elseif ctrl_name == "agmuse" then
         g.cc_helper_settings[g.cid].agm = ctrl:IsChecked()
         Cc_helper_setting_frame_init()
@@ -7513,7 +7731,7 @@ function Cc_helper_setting_frame_close(cch_setting)
 end
 
 function Cc_helper_setting_copy()
-    local title = g.lang == "Japanese" and "{ol}コピー元選択" or "{ol}Select Copy Source"
+    local title = Indun_panel_entry_t("{ol}복사해 올 설정 선택", "{ol}コピー元選択", "{ol}Select Copy Source")
     local context = ui.CreateContextMenu("cc_helper_copy_context", title, 0, 0, 0, 0)
     ui.AddContextMenuItem(context, "{ol}" .. "-----", "")
     for cid, char_data in pairs(g.cc_helper_settings.etc.copys) do
@@ -7549,6 +7767,16 @@ function Cc_helper_load_copy(cid)
     if src.mcc ~= nil then
         cd.mcc = src.mcc
     end
+    if type(src.cards) == "table" then
+        cd.sets[cd.current].cards = json.decode(json.encode(src.cards))
+    end
+    if src.card_partial ~= nil then
+        cd.sets[cd.current].card_partial = src.card_partial
+        cd.sets[cd.current].card_slots = json.decode(json.encode(src.card_slots or {}))
+    end
+    if src.cardbook_put ~= nil then
+        cd.sets[cd.current].cardbook_put = src.cardbook_put -- v1.1.3 §4: 세트 값 / per set
+    end
     if src.agm ~= nil then
         cd.agm = src.agm
     end
@@ -7557,12 +7785,12 @@ function Cc_helper_load_copy(cid)
     end
     cd.name = g.login_name
     Cc_helper_save_settings()
-    ui.SysMsg(g.lang == "Japanese" and "設定をコピーしました" or "Settings copied")
+    ui.SysMsg(Indun_panel_entry_t("설정을 복사했습니다", "設定をコピーしました", "Settings copied"))
     Cc_helper_setting_frame_init()
 end
 
 function Cc_helper_setting_delete(frame, ctrl)
-    local title = g.lang == "Japanese" and "削除データ選択" or "Select Data to Delete"
+    local title = Indun_panel_entry_t("삭제할 데이터 선택", "削除データ選択", "Select Data to Delete")
     local context = ui.CreateContextMenu("cc_helper_delete_context", "{ol}{#FF0000}" .. title, 0, 0, 0, 0)
     ui.AddContextMenuItem(context, "{ol}{#FF0000}" .. "-----", "")
     for cid, char_data in pairs(g.cc_helper_settings.etc.copys) do
@@ -7578,7 +7806,7 @@ end
 
 function Cc_helper_setting_delete_(cid)
     g.cc_helper_settings.etc.copys[cid] = nil
-    ui.SysMsg(g.lang == "Japanese" and "設定を削除しました" or "Settings deleted")
+    ui.SysMsg(Indun_panel_entry_t("설정을 삭제했습니다", "設定を削除しました", "Settings deleted"))
     Cc_helper_save_settings()
 end
 
@@ -7590,6 +7818,10 @@ function Cc_helper_setting_save(frame, ctrl)
     local key = tostring(g.cid) .. "_set" .. cd.current
     local new_copy_data = {
         items = json.decode(json.encode(cd.sets[cd.current].items)),
+        cards = json.decode(json.encode(cd.sets[cd.current].cards or {})),
+        card_partial = cd.sets[cd.current].card_partial,
+        card_slots = json.decode(json.encode(cd.sets[cd.current].card_slots or {})),
+        cardbook_put = cd.sets[cd.current].cardbook_put, -- v1.1.3 §4: 세트 값 / per set
         setnum = cd.current,
         agm = cd.agm,
         agm_check = cd.agm_check,
@@ -7603,7 +7835,7 @@ function Cc_helper_setting_save(frame, ctrl)
     new_copy_data.jobid = jobid
     new_copy_data.gender = gender
     g.cc_helper_settings.etc.copys[key] = new_copy_data
-    ui.SysMsg(g.lang == "Japanese" and "設定を保存しました" or "Settings saved")
+    ui.SysMsg(Indun_panel_entry_t("설정을 저장했습니다", "設定を保存しました", "Settings saved"))
     Cc_helper_save_settings()
 end
 
@@ -7846,7 +8078,6 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         in_btn:SetUserValue("TRY", 0)
         -- 🔴 전에는 카드첩이 **이미 보이면** 여기서 아무것도 안 하고 끝났다(조용한 종료). 이제는 보이든 말든 다음 걸음으로 간다.
         --    새 클라에서는 카드첩을 열지 않는다(Cc_helper_card_frame_open 의 설명)
-        -- used to end silently when the card book was already open; now it always goes on
         local monstercardslot = ui.GetFrame("monstercardslot")
         if not monstercardslot or monstercardslot:IsVisible() == 0 then
             Cc_helper_card_frame_open("put step 0")
@@ -7870,7 +8101,7 @@ function Cc_helper_putitem(frame, in_btn, str, step)
     elseif step == 3 then
         in_btn:SetUserValue("STEP", step)
         -- 🔴 바로 부른 것이 이미 끝까지 갔으면(넣을 것 없음 → 4단계로 넘어감) 반복을 또 걸지 않는다.
-        --    예전엔 둘 다 4단계로 가서 넣기의 뒷부분(에테르젬 · MCC · 끝)이 **두 번** 돌았다(yomae_menu 2026-11-09 로그)
+        --    예전엔 둘 다 4단계로 가서 넣기의 뒷부분(아이커·MCC·카드첩·끝)이 **두 번** 돌았다(2026-11-09 로그)
         -- only schedule the repeat when the direct call still has work; otherwise steps 4+ ran twice
         if Cc_helper_inv_to_warehouse(in_btn) == 1 then
             in_btn:RunUpdateScript("Cc_helper_inv_to_warehouse", 0.2)
@@ -7885,14 +8116,25 @@ function Cc_helper_putitem(frame, in_btn, str, step)
         return
     elseif step == 6 then
         in_btn:SetUserValue("STEP", 6)
-        -- 새 클라에서는 MCC 연동을 건너뛴다(MCC 가 쉰다 — Monster_card_changer_parked) / MCC linkage is parked on the new client
-        if g.cc_helper_settings[g.cid].mcc == 1 and not Monster_card_changer_parked() then
+        -- 지금 세트의 옵션이 켜져 있으면 카드첩 카드도 빼서 창고로(MCC 연동보다 먼저). v1.1.3 §4: 캐릭터 → 세트
+        -- per-set option: also store the card book, ahead of the MCC linkage
+        local put_cd = g.cc_helper_settings[g.cid]
+        Cc_helper_ensure_sets(put_cd)
+        if (put_cd.sets[put_cd.current].cardbook_put or 0) == 1 then
+            Cc_helper_cardbook_start(in_btn, "put", 7)
+            return
+        end
+        if g.cc_helper_settings[g.cid].mcc == 1 and Monster_card_changer_v2() then
+            -- v1.1.5 새 클라: MCC 의 "해제"(색 유지 체크 반영)를 카드첩 엔진으로 → 뺀 카드는 창고로, 다음 7단계
+            -- new client: MCC's remove (colour keep honoured) through the card-book engine, then step 7
+            Cc_helper_log("put step 6: MCC linkage -> card book engine (remove, keep colours)")
+            if Cc_helper_cardbook_start(in_btn, "put", 7, Monster_card_changer_v2_remove_opts()) == false then
+                Cc_helper_putitem(nil, in_btn, nil, 7)
+            end
+        elseif g.cc_helper_settings[g.cid].mcc == 1 then
             Monster_card_changer_monstercardpreset_open(1)
             in_btn:RunUpdateScript("Cc_helper_mcc_operation", 0.1)
         else
-            if g.cc_helper_settings[g.cid].mcc == 1 then
-                Cc_helper_log("put step 6: MCC linkage skipped (parked on the new client)")
-            end
             Cc_helper_putitem(nil, in_btn, nil, 7)
         end
     elseif step == 7 then
@@ -8195,8 +8437,7 @@ function Cc_helper_in_btn_aethergem_mgr(in_btn)
                 Cc_helper_msgbox_frame(in_btn)
                 return
             else
-                local msg = g.lang == "Japanese" and "{ol}武器4ヶ所着けてください" or
-                                "{ol}Please equip weapons in 4 slots"
+                local msg = Indun_panel_entry_t("{ol}무기를 4칸 모두 장착해 주세요", "{ol}武器4ヶ所着けてください", "{ol}Please equip weapons in 4 slots")
                 ui.SysMsg(msg)
                 Cc_helper_putitem(nil, in_btn, nil, 6)
                 return
@@ -8212,8 +8453,7 @@ end
 function Cc_helper_msgbox_frame(in_btn)
     if g.cc_helper_settings[g.cid].agm_check == 1 then
         local top_frame = in_btn:GetTopParentFrame()
-        local msg = g.lang == "Japanese" and "{ol}{#FFFFFF}エーテルジェムを付替えますか？" or
-                        "{ol}{#FFFFFF}Would you like to swap Aether Gems?"
+        local msg = Indun_panel_entry_t("{ol}{#FFFFFF}에테르젬을 바꿔 끼울까요?", "{ol}{#FFFFFF}エーテルジェムを付替えますか？", "{ol}{#FFFFFF}Would you like to swap Aether Gems?")
         local yes_scp = string.format("Cc_helper_start_agm_reserve('%s')", top_frame:GetName())
         local no_scp = string.format("Cc_helper_start_agm_reserve('%s',%d)", top_frame:GetName(), 1)
         ui.MsgBox(msg, yes_scp, no_scp)
@@ -8426,7 +8666,7 @@ end
 function Cc_helper_take_item(frame, out_btn, str, step)
     if g.another_warehouse_func == true then
         Cc_helper_log("take step " .. tostring(step) .. ": refused, AWH auto function is running (g.another_warehouse_func)")
-        ui.SysMsg(g.lang == "Japanese" and "[AWH]が作動中です" or "[AWH] is currently operating")
+        ui.SysMsg(Indun_panel_entry_t("[AWH](창고 개선)가 동작 중입니다", "[AWH]が作動中です", "[AWH] is currently operating"))
         return
     end
     if not out_btn then
@@ -8462,8 +8702,14 @@ function Cc_helper_take_item(frame, out_btn, str, step)
         out_btn:RunUpdateScript("Cc_helper_out_btn_agm_reserve", 0.1)
     elseif step == 6 then
         out_btn:SetUserValue("STEP", 6)
-        -- 새 클라에서는 MCC 연동을 건너뛴다(MCC 가 쉰다) / MCC linkage is parked on the new client
-        if g.cc_helper_settings[g.cid].mcc == 1 and not Monster_card_changer_parked() then
+        -- 세트에 카드첩이 저장돼 있으면 CCH 가 직접 끼운다(MCC 연동보다 먼저)
+        -- a saved card book is equipped by CCH itself, ahead of the MCC linkage
+        if Cc_helper_cardbook_count(Cc_helper_cardbook_get()) > 0 then
+            Cc_helper_cardbook_start(out_btn, "take", 7)
+            return
+        end
+        if g.cc_helper_settings[g.cid].mcc == 1 then
+            -- v1.3.1: 새 클라에서는 End of Operation 이 F1 창이 아니라 MCC 창을 연다(창고는 열어 둔 채 — 프리셋을 골라 [장착])
             Cc_helper_end_of_operation(out_btn, 1)
             return
         else
@@ -8520,8 +8766,7 @@ function Cc_helper_equip_take_warehouse_item(out_btn)
             local elapsed = imcTime.GetAppTime() - req_time
             if elapsed > 3.0 then
                 Cc_helper_log("take step 0: timeout 3s, still not in the inventory: " .. tostring(guid))
-                ui.SysMsg(g.lang == "Japanese" and "{#FF0000}倉庫取り出しタイムアウト" or
-                              "{#FF0000}Warehouse take timeout")
+                ui.SysMsg(Indun_panel_entry_t("{#FF0000}창고에서 꺼내기 시간 초과", "{#FF0000}倉庫取り出しタイムアウト", "{#FF0000}Warehouse take timeout"))
                 return Cc_helper_equip_take_finish(out_btn) -- タイムアウト強制終了
             end
             return 1
@@ -8702,8 +8947,7 @@ function Cc_helper_take_agm_reserve(out_btn)
         if found_count == 4 then
             if g.cc_helper_settings[g.cid].agm_check == 1 then
                 local top_frame = out_btn:GetTopParentFrame()
-                local msg = g.lang == "Japanese" and "{ol}{#FFFFFF}エーテルジェムを付替えますか？" or
-                                "{ol}{#FFFFFF}Would you like to swap Aether Gems?"
+                local msg = Indun_panel_entry_t("{ol}{#FFFFFF}에테르젬을 바꿔 끼울까요?", "{ol}{#FFFFFF}エーテルジェムを付替えますか？", "{ol}{#FFFFFF}Would you like to swap Aether Gems?")
                 local yes_scp = string.format("Cc_helper_take_msg_func('%s','%s')", top_frame:GetName(),
                     out_btn:GetName())
                 local no_scp = string.format("Cc_helper_take_msg_func('%s','%s',%d)", top_frame:GetName(),
@@ -8792,8 +9036,7 @@ function Cc_helper_take_agm(out_btn)
     end)
     Cc_helper_log(string.format("take step 4: aether gems found = %d (warehouse + inventory)", #g.cc_helper_take_gems))
     if #g.cc_helper_take_gems < 4 then
-        local msg = g.lang == "Japanese" and "{ol}指定のエーテルジェムが4個ありません" or
-                        "{ol}You don't have 4 of the Aether Gems"
+        local msg = Indun_panel_entry_t("{ol}지정한 에테르젬이 4개가 아닙니다", "{ol}指定のエーテルジェムが4個ありません", "{ol}You don't have 4 of the Aether Gems")
         ui.SysMsg(msg)
         Cc_helper_take_item(nil, out_btn, nil, 6)
         return
@@ -8834,8 +9077,7 @@ function Cc_helper_out_btn_agm_reserve(out_btn)
         Cc_helper_start_agm(out_btn)
         return 0
     end
-    local msg = g.lang == "Japanese" and "{ol}武器4ヶ所着けてください" or
-                    "{ol}Please equip weapons in 4 slots"
+    local msg = Indun_panel_entry_t("{ol}무기를 4칸 모두 장착해 주세요", "{ol}武器4ヶ所着けてください", "{ol}Please equip weapons in 4 slots")
     ui.SysMsg(msg)
     Cc_helper_log(string.format("take step 5: weapons equipped = %d of 4 -> aethergem skipped", eq_count))
     out_btn:StopUpdateScript("Cc_helper_out_btn_agm_reserve")
@@ -8870,8 +9112,7 @@ function Cc_helper_out_btn_agm(out_btn)
         end
         return 1
     end
-    local msg = g.lang == "Japanese" and "エーテルジェムソケットが空いていません" or
-                    "The Aether Gem socket is unavailable"
+    local msg = Indun_panel_entry_t("에테르젬 소켓이 비어 있지 않습니다", "エーテルジェムソケットが空いていません", "The Aether Gem socket is unavailable")
     if ag_step >= 4 and ag_step <= 7 then
         local guid = g.Cc_helper_gem_guids[equips[ag_step - 3]]
         local inv_item = session.GetInvItemByGuid(guid)
@@ -9124,6 +9365,1400 @@ end
 -- same goal rule as AWH (see Another_warehouse_get_goal_index)
 function Cc_helper_get_goal_index(iesid)
     return Another_warehouse_get_goal_index(iesid)
+end
+
+-- ===== 카드첩 엔진(yomae_menu v1.1.0~v1.1.5 의 Cc_helper_cardbook_*) — new_nexus v1.3.1 은 MCC v2 가 쓰는 실행부만 옮겼다 =====
+--   서버 카드 프리셋으로 12칸을 한 번에 바꾼다: 0번 = 장착용, 4번 = 빈 프리셋(옛 MCC 와 같은 작업 칸). 고정 대기 대신 상태를 보고 넘어간다
+--   (꺼낸 카드 도착 / 프리셋 기록 확인 / 슬롯 변화), 단계마다 제한 시간. 진행은 debug_log.txt 의 [cch] [cardbook] 줄.
+--   🔑 nexus 의 CCH 에는 요메뉴의 "세트별 카드첩" 기능(설정창 카드 영역 · 5세트)이 없다 → 부르는 쪽(MCC v2 · CCH 넣기의 MCC 연동)이
+--   늘 opts(cards · has_sel/sel · tag)를 넘긴다. Cc_helper_cardbook_get/_sel 은 opts 가 없을 때의 빈 값만 돌려준다
+-- card-book engine (runtime part only): swaps the 12 colour slots through the client card preset TX, driven by state checks
+g.cc_cardbook = g.cc_cardbook or {}
+g.cc_cardbook.PAGE_EQUIP = 0
+g.cc_cardbook.PAGE_EMPTY = 4
+g.cc_cardbook.SLOTS = 12
+
+function Cc_helper_cardbook_t(kr, jp, en)
+    if g.lang == "Japanese" then
+        return jp
+    elseif g.lang == "kr" then
+        return kr
+    end
+    return en
+end
+
+function Cc_helper_cardbook_log(msg)
+    pcall(Cc_helper_log, "[cardbook] " .. tostring(msg)) -- CCH 로그와 같은 세션 300줄 상한 / shares the CCH log cap
+end
+
+-- 현재 세트의 카드첩 12칸 / the current set's 12 card entries
+function Cc_helper_cardbook_get(cd)
+    cd = cd or g.cc_helper_settings[g.cid]
+    local set = cd.sets[cd.current]
+    if type(set.cards) ~= "table" then
+        set.cards = {}
+    end
+    return set.cards
+end
+
+function Cc_helper_cardbook_count(cards)
+    local n = 0
+    for i = 1, g.cc_cardbook.SLOTS do
+        local c = cards[i]
+        if c and (tonumber(c.clsid) or 0) ~= 0 then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function Cc_helper_cardbook_lv(clsid, exp)
+    local prop = geItemTable.GetProp(clsid)
+    if prop then
+        return prop:GetLevel(exp or 0)
+    end
+    return 0
+end
+
+-- "고른 칸만" 이면 {[칸] = true}, 12칸 전부면 nil / the handled slots in partial mode, nil = all 12
+function Cc_helper_cardbook_sel(cd)
+    cd = cd or g.cc_helper_settings[g.cid]
+    local set = cd.sets[cd.current]
+    if (tonumber(set.card_partial) or 0) ~= 1 then
+        return nil
+    end
+    local sel = {}
+    if type(set.card_slots) == "table" then
+        for _, n in pairs(set.card_slots) do
+            n = tonumber(n)
+            if n and n >= 1 and n <= g.cc_cardbook.SLOTS then
+                sel[n] = true
+            end
+        end
+    end
+    return sel
+end
+
+-- 칸 이름: 색 + 그 색 안의 번호(빨강2) / slot label: colour + index within the colour
+function Cc_helper_cardbook_slot_name(i)
+    local t = Cc_helper_cardbook_t
+    local colors = {t("빨강", "赤", "Red"), t("파랑", "青", "Blue"), t("보라", "紫", "Purple"), t("초록", "緑", "Green")}
+    return colors[math.floor((i - 1) / 3) + 1] .. ((i - 1) % 3 + 1)
+end
+
+-- 인벤 빈칸 수(넣기 시작 조건 Cc_helper_in_btn_start 와 같은 기준) / free bag slots
+function Cc_helper_cardbook_free_inv()
+    return (g.inv_free_count()) -- 새 클라에는 MAX_INV_COUNT 가 없다(g.inv_free_count 의 설명)
+end
+
+-- 부분 교체: 인벤 빈칸이 모자라면 시작하지 않는다(주인 결정) / partial mode never starts without room
+function Cc_helper_cardbook_room_check(run, need)
+    local free = Cc_helper_cardbook_free_inv()
+    if need <= free then
+        return true
+    end
+    local msg = Cc_helper_cardbook_t("{ol}[CCH] 카드첩: 인벤토리 빈칸이 %d칸 필요합니다(지금 %d칸) - 카드를 바꾸지 않았습니다",
+        "{ol}[CCH] カード帖: インベントリの空きが%d枠必要です(現在%d枠) - カードは変更していません",
+        "{ol}[CCH] Card book: %d free bag slots needed (%d now) - cards left unchanged")
+    Cc_helper_cardbook_msg(string.format(msg, need, free))
+    Cc_helper_cardbook_log(string.format("%s not started: need %d free, have %d", run.mode, need, free))
+    run.quiet = true
+    return false
+end
+
+-- 지금 끼고 있는 12칸 / what is equipped now
+function Cc_helper_cardbook_current()
+    local cur = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        local clsid, _, exp = GETMYCARD_INFO(i - 1)
+        cur[i] = {
+            clsid = clsid or 0,
+            exp = exp or 0
+        }
+    end
+    return cur
+end
+
+function Cc_helper_cardbook_tooltip(cards)
+    local colors = {"{#FF6666}", "{#6699FF}", "{#CC66FF}", "{#66CC66}"} -- ATK / DEF / UTIL / STAT
+    local lines = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        local c = cards[i]
+        local clsid = c and tonumber(c.clsid) or 0
+        if clsid ~= 0 then
+            local cls = GetClassByType("Item", clsid)
+            local name = cls and cls.Name or tostring(clsid)
+            lines[#lines + 1] = colors[math.floor((i - 1) / 3) + 1] .. name .. " Lv" ..
+                                    Cc_helper_cardbook_lv(clsid, c.exp) .. "{/}"
+        end
+    end
+    if #lines == 0 then
+        return "{ol}" .. Cc_helper_cardbook_t("저장된 카드첩 카드가 없습니다", "保存されたカード帖カードはありません",
+            "No card book cards saved")
+    end
+    return "{ol}" .. table.concat(lines, "{nl}")
+end
+
+-- 설정창 아래쪽 카드 영역 / the card area of the config window
+-- 🔑 v1.1.0 §4 (주인 결정: 화면 개선 A안 "보기 전환", .claude/docs/research-2026-12-11-cch-cardbook-ux.md):
+--   · 12칸 그림 하나를 네 가지로 본다 — [지금 낀 카드] [세트에 저장한 카드] [꺼내면] [넣으면] (g.cc_cardbook.view, 저장 안 함)
+--   · "꺼내면" · "넣으면" 은 누르기 전의 결과다: 바뀌는 칸 = 노란 테두리, 아래에 "7번: 지금 → 바뀔 카드" 한 줄씩.
+--     "꺼내면" 은 실제 계획 함수(Cc_helper_cardbook_plan_take, quiet)를 그대로 쓴다 — 보이는 것과 하는 일이 같다
+--   · "지금" · "세트" 보기의 노란 테두리 = 다루는 칸. 어느 보기에서든 번호가 노랑이면 고른 칸이고, 칸을 누르면 켜고 끈다
+--   · 그림 방식은 v1.0.44~v1.1.0 §1 그대로: picture + SetColorTone + fullwhite 테두리, 카드 그림 = TooltipImage
+--   🔴 창 배치 규칙(v1.0.43): 여기서는 그리기와 frame:Resize 만 한다. EnableScrollBar · SetGravity · SetMargin 금지
+-- the card area: one 12-cell picture seen four ways (now / saved / after take-out / after deposit)
+function Cc_helper_cardbook_ui(gbox)
+    local cd = g.cc_helper_settings[g.cid]
+    local cards = Cc_helper_cardbook_get(cd)
+    local t = Cc_helper_cardbook_t
+    local btn = gbox:CreateOrGetControl("button", "cardbook_save", 10, 470, 196, 28)
+    AUTO_CAST(btn)
+    btn:SetText("{ol}{s13}" .. t("지금 낀 카드를 이 세트에 저장", "今のカードをこのセットに保存", "Save equipped cards to this set"))
+    btn:SetSkinName("test_pvp_btn")
+    btn:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_save_msg")
+    btn:SetTextTooltip("{ol}" .. t(
+        "지금 끼고 있는 카드 12칸을 이 세트의 '꺼낼 때 끼울 카드'로 저장합니다{nl}누르면 전에 저장한 것과 달라지는 칸을 먼저 보여 줍니다{nl}{#FF9933}빈 칸은 빈 칸으로 저장됩니다 - 카드를 끼운 상태에서 저장하세요",
+        "今装着している12枠を、このセットの「搬出時に装着するカード」として保存します{nl}押すと、以前の保存と変わる枠を先に表示します{nl}{#FF9933}空き枠は空きとして保存されます - カードを装着した状態で保存してください",
+        "Saves the 12 equipped slots as this set's take-out cards{nl}The slots that change are shown first{nl}Empty slots are saved as empty - save with the cards equipped"))
+    local clr = gbox:CreateOrGetControl("button", "cardbook_clear", 210, 470, 74, 28)
+    AUTO_CAST(clr)
+    clr:SetText("{ol}{s13}" .. t("저장 지우기", "保存を削除", "Clear"))
+    clr:SetSkinName("test_gray_button")
+    clr:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_clear_msg")
+    clr:SetTextTooltip("{ol}" .. t("이 세트에 저장한 카드를 지웁니다(확인창이 뜹니다)", "このセットに保存したカードを削除します(確認あり)",
+        "Clears this set's saved cards (asks first)"))
+    local cnt = gbox:CreateOrGetControl("richtext", "cardbook_count", 10, 503, 275, 18)
+    AUTO_CAST(cnt)
+    cnt:SetText("{ol}{s13}" .. string.format(t("이 세트에 저장된 카드 %d장", "このセットに保存されたカード %d枚", "%d cards saved in this set"),
+        Cc_helper_cardbook_count(cards)))
+    cnt:EnableHitTest(1)
+    cnt:SetTextTooltip(Cc_helper_cardbook_tooltip(cards))
+    local put = gbox:CreateOrGetControl("checkbox", "cardbook_put", 10, 522, 25, 25)
+    AUTO_CAST(put)
+    put:SetText("{ol}{s13}" .. t("넣기를 누르면 카드도 빼서 창고에 넣기 (이 세트)", "搬入を押すとカードも外して倉庫へ (このセット)",
+        "Deposit also stores the cards (this set)"))
+    put:SetTextTooltip("{ol}" .. t(
+        "체크하면 넣기를 누를 때 카드도 빼서 팀 창고에 넣습니다{nl}꺼져 있으면 넣기는 카드를 건드리지 않습니다{nl}세트마다 따로 설정됩니다{nl}꺼내기는 이 체크와 무관하게, 세트에 저장한 카드가 있으면 끼웁니다",
+        "チェックすると搬入時にカードも外してチーム倉庫へ入れます{nl}オフなら搬入はカードに触れません{nl}セットごとの設定です{nl}搬出はこのチェックと関係なく、保存したカードがあれば装着します",
+        "If checked, deposit also unequips the cards and stores them{nl}If off, deposit leaves the cards alone{nl}Set separately for each set{nl}Take-out equips the saved cards regardless of this box"))
+    put:SetCheck(cd.sets[cd.current].cardbook_put or 0) -- v1.1.3 §4: 지금 탭의 세트 값 / the shown set
+    put:SetEventScript(ui.LBUTTONUP, "Cc_helper_check_settings")
+    -- 다루는 칸 — 12칸 전부(기본, 예전 방식) / 고른 칸만
+    local sel = Cc_helper_cardbook_sel(cd)
+    local all = gbox:CreateOrGetControl("checkbox", "cardbook_all", 10, 550, 25, 25)
+    AUTO_CAST(all)
+    all:SetText("{ol}" .. t("12칸 전부", "12枠すべて", "All 12"))
+    all:SetTextTooltip("{ol}" .. t("카드첩 12칸을 통째로 바꿉니다(기존 방식){nl}세트마다 따로 설정",
+        "カード帖12枠をまとめて入れ替えます(従来の方式){nl}セットごとに設定",
+        "Swap all 12 card book slots (the original behaviour){nl}Per set"))
+    all:SetCheck(sel and 0 or 1)
+    all:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_mode")
+    all:SetEventScriptArgNumber(ui.LBUTTONUP, 0)
+    local part = gbox:CreateOrGetControl("checkbox", "cardbook_part", 112, 550, 25, 25)
+    AUTO_CAST(part)
+    part:SetText("{ol}" .. t("고른 칸만", "選んだ枠だけ", "Picked only"))
+    part:SetTextTooltip("{ol}" .. t(
+        "아래 그림에서 고른 칸만 바꿉니다{nl}꺼내기: 고른 칸에만 세트에 저장한 카드를 끼움{nl}넣기: 고른 칸의 카드만 빼서 창고로{nl}나머지 칸은 지금 끼운 카드 그대로{nl}세트마다 따로 설정",
+        "下の図で選んだ枠だけ入れ替えます{nl}搬出: 選んだ枠にだけ保存したカードを装着{nl}搬入: 選んだ枠のカードだけ外して倉庫へ{nl}他の枠は今のカードのまま{nl}セットごとに設定",
+        "Only the slots picked below are swapped{nl}Take-out: saved cards go into the picked slots only{nl}Deposit: only the picked slots are emptied and stored{nl}Other slots keep their current cards{nl}Per set"))
+    part:SetCheck(sel and 1 or 0)
+    part:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_mode")
+    part:SetEventScriptArgNumber(ui.LBUTTONUP, 1)
+    -- 보기 버튼 넷(2 × 2). 고른 보기 = 세트 탭과 같은 스킨 / four view buttons; the active one uses the set-tab skin
+    local view = g.cc_cardbook.view or "now"
+    local views = {{"now", t("지금 낀 카드", "今のカード", "Equipped now")},
+                   {"set", t("세트에 저장한 카드", "セットに保存したカード", "Saved in this set")},
+                   {"take", t("꺼내면", "搬出すると", "After take-out")}, {"put", t("넣으면", "搬入すると", "After deposit")}}
+    local view_tips = {
+        now = t("지금 끼고 있는 카드를 봅니다", "今装着しているカードを表示", "Shows the cards equipped now"),
+        set = t("이 세트에 저장한 카드(꺼낼 때 끼울 카드)를 봅니다", "このセットに保存したカード(搬出時に装着)を表示",
+            "Shows the cards saved in this set (equipped on take-out)"),
+        take = t("꺼내기를 누르면 어떻게 되는지 미리 봅니다", "搬出を押すとどうなるかを先に表示", "Previews what take-out will do"),
+        put = t("넣기를 누르면 어떻게 되는지 미리 봅니다", "搬入を押すとどうなるかを先に表示", "Previews what deposit will do")
+    }
+    for n, v in ipairs(views) do
+        local vb = gbox:CreateOrGetControl("button", "cardbook_view_" .. v[1], 8 + ((n - 1) % 2) * 138,
+            580 + math.floor((n - 1) / 2) * 26, 136, 24)
+        AUTO_CAST(vb)
+        vb:SetSkinName(v[1] == view and "test_pvp_btn" or "test_gray_button")
+        vb:SetText("{ol}{s13}" .. (v[1] == view and "{#FFD900}" or "") .. v[2])
+        vb:SetTextTooltip("{ol}" .. view_tips[v[1]])
+        vb:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_view")
+        vb:SetEventScriptArgNumber(ui.LBUTTONUP, n)
+    end
+    -- 고른 칸 요약 / the picked summary
+    local sum_text
+    if not sel then
+        sum_text = t("{#FFD900}다루는 칸: 12칸 전부", "{#FFD900}対象の枠: 12枠すべて", "{#FFD900}Slots handled: all 12")
+    else
+        local nums = Cc_helper_cardbook_sel_list(sel)
+        if #nums == 0 then
+            sum_text = t("{#FF6666}고른 칸: 없음 - 아래 칸을 눌러 고르세요", "{#FF6666}選んだ枠: なし - 下の枠を押して選択",
+                "{#FF6666}Picked: none - click the slots below")
+        else
+            sum_text = "{#FFD900}" .. t("고른 칸: ", "選んだ枠: ", "Picked: ") .. table.concat(nums, ", ") ..
+                           string.format(t(" (%d칸)", " (%d枠)", " (%d)"), #nums)
+        end
+    end
+    local sum = gbox:CreateOrGetControl("richtext", "cardbook_picked", 10, 634, 275, 18)
+    AUTO_CAST(sum)
+    sum:SetText("{ol}{s13}" .. sum_text)
+    -- 보기마다: 칸에 그릴 카드(show) · 노란 테두리(mark) · 아래 줄(lines) · 한 줄 설명(head)
+    -- per view: the card drawn in each cell, the yellow rim, the lines underneath and a one-line head
+    local cur = Cc_helper_cardbook_current()
+    local show, mark, extra, lines = {}, {}, {}, {}
+    local head
+    local function card_text(c)
+        local id = c and tonumber(c.clsid) or 0
+        if id == 0 then
+            return t("빈칸", "空き", "empty")
+        end
+        local _, name = Cc_helper_cardbook_image(id)
+        return (name or tostring(id)) .. " Lv" .. Cc_helper_cardbook_lv(id, tonumber(c.exp) or 0)
+    end
+    if view == "set" then
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cards[i] or {clsid = 0, exp = 0}
+            mark[i] = not sel or sel[i] == true
+        end
+        head = t("칸 = 이 세트에 저장한 카드(꺼낼 때 끼울 카드)", "枠 = このセットに保存したカード(搬出時に装着)",
+            "Cell = the card saved in this set (equipped on take-out)")
+    elseif view == "take" then
+        local plan = {}
+        Cc_helper_cardbook_plan_take(plan, true)
+        local changed, unknown = 0, 0
+        for i = 1, g.cc_cardbook.SLOTS do
+            local want = cards[i] or {clsid = 0, exp = 0}
+            show[i] = plan.target[i]
+            if plan.missing[i] then
+                if plan.wh_open then
+                    lines[#lines + 1] = string.format("{#FF6666}%d: %s → %s", i, card_text(cur[i]),
+                        card_text(want) .. t(" - 못 찾음(그대로 둠)", " - 見つからない(そのまま)", " - not found (left as is)"))
+                    extra[i] = t("꺼내면: 못 찾음 - 그대로 둠", "搬出: 見つからない - そのまま", "After take-out: not found, left as is")
+                else
+                    -- 창고가 닫혀 있어 알 수 없다 → 세트 카드를 그리고 "창고에서 찾음" / warehouse closed: unknown yet
+                    show[i] = want
+                    mark[i] = true
+                    unknown = unknown + 1
+                    lines[#lines + 1] = string.format("{#FFD900}%d: %s → %s", i, card_text(cur[i]),
+                        card_text(want) .. t(" (창고에서 찾음)", " (倉庫で探す)", " (looked up in the warehouse)"))
+                    extra[i] = t("꺼내면: 창고에서 찾음(창고를 열면 정확히 보입니다)", "搬出: 倉庫で探す(倉庫を開くと正確に表示)",
+                        "After take-out: looked up in the warehouse (open it for the exact result)")
+                end
+            elseif plan.target[i].clsid ~= cur[i].clsid or plan.target[i].exp ~= cur[i].exp then
+                mark[i] = true
+                changed = changed + 1
+                local from = plan.src[i] == "wh" and t(" (창고에서)", " (倉庫から)", " (from the warehouse)") or
+                                 (plan.src[i] == "inv" and t(" (인벤에서)", " (インベントリから)", " (from the bag)") or "")
+                lines[#lines + 1] = string.format("{#FFD900}%d: %s → %s", i, card_text(cur[i]), card_text(plan.target[i]) .. from)
+                extra[i] = t("꺼내면: ", "搬出: ", "After take-out: ") .. card_text(plan.target[i]) .. from
+            end
+        end
+        for _, i in ipairs(plan.nosave) do
+            lines[#lines + 1] = string.format("{#FF6666}%d: %s", i,
+                t("세트에 저장한 카드 없음 - 끼울 것이 없습니다", "セットに保存したカードなし - 装着するものがありません",
+                    "no saved card - nothing to equip"))
+            extra[i] = t("꺼내면: 세트에 저장한 카드가 없어 그대로 둠", "搬出: 保存したカードがないためそのまま",
+                "After take-out: no saved card, left as is")
+        end
+        if Cc_helper_cardbook_count(cards) == 0 then
+            head = t("{#FF6666}꺼내면: 저장한 카드가 없어 카드는 건드리지 않습니다", "{#FF6666}搬出: 保存したカードがないためカードは変更しません",
+                "{#FF6666}Take-out: no saved cards, the cards are left alone")
+            lines = {}
+            for i = 1, g.cc_cardbook.SLOTS do
+                show[i], mark[i], extra[i] = cur[i], false, nil
+            end
+        else
+            head = string.format(t("꺼내면: 바뀌는 칸 %d · 그대로 %d", "搬出: 変わる枠 %d · そのまま %d", "Take-out: %d change, %d stay"),
+                changed + unknown, g.cc_cardbook.SLOTS - changed - unknown)
+            if not plan.wh_open then
+                head = head .. t(" {#FF9933}(창고 닫힘)", " {#FF9933}(倉庫は閉)", " {#FF9933}(warehouse closed)")
+            end
+        end
+    elseif view == "put" then
+        local on_put = (cd.sets[cd.current].cardbook_put or 0) == 1 -- v1.1.3 §4: 세트 값 / per set
+        local changed = 0
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cur[i]
+            if on_put and (not sel or sel[i]) and cur[i].clsid ~= 0 then
+                show[i] = {clsid = 0, exp = 0}
+                mark[i] = true
+                changed = changed + 1
+                local stray = (cards[i] and tonumber(cards[i].clsid) or 0) ~= cur[i].clsid
+                lines[#lines + 1] = string.format("%s%d: %s → %s", stray and "{#FF9933}" or "{#FFD900}", i, card_text(cur[i]),
+                    t("빈칸 (창고로)", "空き (倉庫へ)", "empty (to the warehouse)") ..
+                        (stray and t(" - 세트 카드와 달라 꺼낼 때 안 돌아옴", " - セットのカードと異なるため搬出時に戻らない",
+                            " - not the saved card, will not return") or ""))
+                extra[i] = t("넣으면: 빼서 창고로", "搬入: 外して倉庫へ", "After deposit: removed and stored")
+            end
+        end
+        if on_put then
+            head = string.format(t("넣으면: 빠지는 칸 %d · 그대로 %d", "搬入: 外す枠 %d · そのまま %d", "Deposit: %d removed, %d stay"), changed,
+                g.cc_cardbook.SLOTS - changed)
+        else
+            head = t("{#FF9933}넣으면: 카드는 건드리지 않습니다(위 체크가 꺼져 있음)", "{#FF9933}搬入: カードは変更しません(上のチェックがオフ)",
+                "{#FF9933}Deposit: cards are left alone (the box above is off)")
+        end
+    else
+        for i = 1, g.cc_cardbook.SLOTS do
+            show[i] = cur[i]
+            mark[i] = not sel or sel[i] == true
+        end
+        head = t("칸 = 지금 끼고 있는 카드", "枠 = 今装着しているカード", "Cell = the card equipped now")
+    end
+    local head_text = gbox:CreateOrGetControl("richtext", "cardbook_legend", 10, 654, 275, 16)
+    AUTO_CAST(head_text)
+    head_text:SetText("{ol}{s12}{#BBBBBB}" .. head)
+    for i = 1, g.cc_cardbook.SLOTS do
+        local picked = not sel or sel[i] == true
+        local state
+        if not sel then
+            state = t("{#FFD900}12칸 전부 방식 - 모든 칸을 바꿉니다", "{#FFD900}12枠すべて方式 - 全ての枠を入れ替えます",
+                "{#FFD900}All-12 mode - every slot is swapped")
+        elseif picked then
+            state = t("{#FFD900}고른 칸 - 꺼낼 때 세트 카드를 끼우고 넣을 때 뺍니다 (누르면 해제)",
+                "{#FFD900}選択中 - 搬出時にセットのカードを装着、搬入時に外します (押すと解除)",
+                "{#FFD900}Picked - the saved card goes in on take-out, removed on deposit (click to unpick)")
+        else
+            state = t("{#AAAAAA}건드리지 않는 칸 (누르면 고름)", "{#AAAAAA}触らない枠 (押すと選択)", "{#AAAAAA}Left alone (click to pick)")
+        end
+        local tip = string.format("{ol}%d. %s{nl}%s: %s{nl}%s: %s%s{nl}%s", i, Cc_helper_cardbook_slot_name(i),
+            t("지금", "現在", "Now"), card_text(cur[i]), t("세트", "セット", "Set"), card_text(cards[i]),
+            extra[i] and ("{nl}{#FFD900}" .. extra[i] .. "{/}") or "", state)
+        Cc_helper_cardbook_cell(gbox, i, show[i], mark[i] == true, picked, sel ~= nil, tip)
+    end
+    -- 바뀌는 칸 목록(최대 8줄) / the change list, eight lines at most
+    local y = 806
+    local shown = math.min(#lines, 8)
+    for n = 1, shown do
+        local line = gbox:CreateOrGetControl("richtext", "cardbook_line" .. n, 10, y, 275, 15)
+        AUTO_CAST(line)
+        line:SetText("{ol}{s12}" .. lines[n])
+        line:EnableHitTest(0)
+        y = y + 15
+    end
+    if #lines > shown then
+        local more = gbox:CreateOrGetControl("richtext", "cardbook_line_more", 10, y, 275, 15)
+        AUTO_CAST(more)
+        more:SetText("{ol}{s12}{#BBBBBB}" .. string.format(t("… 외 %d칸 (칸에 마우스를 올리면 보입니다)", "… 他 %d枠 (枠にマウスを乗せると表示)",
+            "… and %d more (hover the cells)"), #lines - shown))
+        more:EnableHitTest(0)
+        y = y + 15
+    end
+    gbox:GetTopParentFrame():Resize(310, y + 8 + 50)
+end
+
+-- 보기 전환(1 지금 · 2 세트 · 3 꺼내면 · 4 넣으면). 저장하지 않는다 / view switch, not persisted
+function Cc_helper_cardbook_view(frame, ctrl, str, num)
+    local names = {"now", "set", "take", "put"}
+    g.cc_cardbook.view = names[num] or "now"
+    Cc_helper_setting_frame_init()
+end
+
+-- 12칸 그림의 한 칸 / one cell of the 12-cell picture
+--   card = 칸에 그릴 카드(보기에 따라 지금 · 세트 · 꺼낸 뒤 · 넣은 뒤), mark = 노란 테두리, picked = 고른 칸(번호 색),
+--   clickable = "고른 칸만" 방식(눌러서 켜고 끈다), tip = 툴팁
+--   2줄 × 6칸: 윗줄 1~3 빨강 · 4~6 파랑, 아랫줄 7~9 보라 · 10~12 초록
+--   칸 = 카드 그림 비율(9:13). 바깥 44×62. 둘레: 노란 테두리 2px / 아니면 1px 어두운 회색(v1.1.0 §1)
+-- one cell: rim (yellow when marked), the card art, the slot number; clicking toggles the slot in partial mode
+function Cc_helper_cardbook_cell(gbox, i, card, mark, picked, clickable, tip)
+    local col = (i - 1) % 6
+    local x = 6 + col * 46 + (col >= 3 and 4 or 0)
+    local y = 674 + math.floor((i - 1) / 6) * 66
+    local rim = mark and 2 or 1
+    local pw, ph = 44 - rim * 2, 62 - rim * 2
+    local img = Cc_helper_cardbook_image(card and tonumber(card.clsid) or 0)
+    -- 바탕(먼저 만든다 = 아래에 깔린다) / backing first so it sits underneath
+    local back = gbox:CreateOrGetControl("picture", "cardbook_back" .. i, x, y, 44, 62)
+    AUTO_CAST(back)
+    back:SetEnableStretch(1)
+    back:SetImage("fullwhite")
+    back:Resize(44, 62)
+    back:SetColorTone(mark and "FFFFD900" or "FF2A2A2A")
+    back:EnableHitTest(0)
+    local pic = gbox:CreateOrGetControl("picture", "cardbook_slot" .. i, x + rim, y + rim, pw, ph)
+    AUTO_CAST(pic)
+    pic:SetImage(img or "fullwhite")
+    pic:SetEnableStretch(1)
+    pic:Resize(pw, ph)
+    if img then
+        pic:SetColorTone(mark and "FFFFFFFF" or "FF555555")
+    else
+        pic:SetColorTone("FF111111")
+    end
+    pic:EnableHitTest(1)
+    pic:SetTextTooltip(tip)
+    if clickable then
+        pic:SetEventScript(ui.LBUTTONUP, "Cc_helper_cardbook_slot_toggle")
+        pic:SetEventScriptArgNumber(ui.LBUTTONUP, i)
+    end
+    local num = gbox:CreateOrGetControl("richtext", "cardbook_num" .. i, x + 4, y + 2, 20, 14)
+    AUTO_CAST(num)
+    num:SetText("{ol}{s12}" .. (picked and "{#FFD900}" or "{#AAAAAA}") .. i)
+    num:EnableHitTest(0)
+end
+
+-- "12칸 전부"(num 0) / "고른 칸만"(num 1). 고른 칸 목록은 모드를 바꿔도 남긴다
+-- mode switch; the picked list survives switching back and forth
+function Cc_helper_cardbook_mode(frame, ctrl, str, num)
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    local set = cd.sets[cd.current]
+    set.card_partial = num == 1 and 1 or 0
+    if type(set.card_slots) ~= "table" then
+        set.card_slots = {}
+    end
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
+end
+
+function Cc_helper_cardbook_slot_toggle(frame, ctrl, str, num)
+    local cd = g.cc_helper_settings[g.cid]
+    local sel = Cc_helper_cardbook_sel(cd)
+    if not sel then
+        return
+    end
+    sel[num] = not sel[num] or nil
+    local list = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        if sel[i] then
+            list[#list + 1] = i
+        end
+    end
+    cd.sets[cd.current].card_slots = list
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
+end
+
+-- 저장 미리 보기(v1.1.0 §4): 전에 저장한 것과 지금 낀 것이 다른 칸을 보여 주고 묻는다
+-- the save preview: list the slots whose saved card would change, then ask
+function Cc_helper_cardbook_save_msg()
+    local cd = g.cc_helper_settings[g.cid]
+    local t = Cc_helper_cardbook_t
+    local saved = Cc_helper_cardbook_get(cd)
+    local cur = Cc_helper_cardbook_current()
+    local function card_text(c)
+        local id = c and tonumber(c.clsid) or 0
+        if id == 0 then
+            return t("빈칸", "空き", "empty")
+        end
+        local _, name = Cc_helper_cardbook_image(id)
+        return (name or tostring(id)) .. " Lv" .. Cc_helper_cardbook_lv(id, tonumber(c.exp) or 0)
+    end
+    local lines, wiped = {}, 0
+    for i = 1, g.cc_cardbook.SLOTS do
+        local old = saved[i] or {clsid = 0, exp = 0}
+        local old_id = tonumber(old.clsid) or 0
+        if old_id ~= cur[i].clsid or (tonumber(old.exp) or 0) ~= cur[i].exp then
+            local lost = old_id ~= 0 and cur[i].clsid == 0
+            if lost then
+                wiped = wiped + 1
+            end
+            lines[#lines + 1] = string.format("%s%d: %s → %s{/}", lost and "{#FF6666}" or "", i, card_text(old), card_text(cur[i]))
+        end
+    end
+    if #lines == 0 then
+        ui.SysMsg(t("{ol}[CCH] 카드첩: 지금 낀 카드가 이 세트에 저장된 것과 같습니다 - 바뀌는 칸이 없습니다",
+            "{ol}[CCH] カード帖: 今のカードはこのセットの保存と同じです - 変わる枠はありません",
+            "{ol}[CCH] Card book: the equipped cards already match this set - nothing changes"))
+        return
+    end
+    local msg = string.format(t("지금 낀 카드를 Set%d 에 저장할까요?{nl}바뀌는 칸 %d (전에 저장 → 지금 낀 카드){nl} {nl}",
+        "今のカードを Set%d に保存しますか?{nl}変わる枠 %d (以前の保存 → 今のカード){nl} {nl}",
+        "Save the equipped cards to Set%d?{nl}%d slots change (saved → equipped now){nl} {nl}"), cd.current, #lines) ..
+                    table.concat(lines, "{nl}")
+    if wiped > 0 then
+        msg = msg .. "{nl} {nl}{#FF6666}" ..
+                  string.format(t("빈칸으로 저장되는 칸 %d - 꺼낼 때 그 칸에 끼울 카드가 없어집니다", "空きとして保存される枠 %d - 搬出時にその枠へ装着するカードがなくなります",
+                "%d slots are saved as empty - take-out will have nothing to equip there"), wiped) .. "{/}"
+    end
+    ui.MsgBox(msg, "Cc_helper_cardbook_save()", "None")
+end
+
+function Cc_helper_cardbook_save()
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    cd.sets[cd.current].cards = Cc_helper_cardbook_current()
+    Cc_helper_save_settings()
+    local msg = Cc_helper_cardbook_t("{ol}[CCH] 카드첩 %d장을 Set%d 에 저장했습니다",
+        "{ol}[CCH] カード帖 %d枚を Set%d に保存しました", "{ol}[CCH] Saved %d card book cards to Set%d")
+    ui.SysMsg(string.format(msg, Cc_helper_cardbook_count(cd.sets[cd.current].cards), cd.current))
+    Cc_helper_setting_frame_init()
+end
+
+function Cc_helper_cardbook_clear_msg()
+    local cd = g.cc_helper_settings[g.cid]
+    local msg = Cc_helper_cardbook_t("Set%d 의 카드첩 저장을 지울까요?", "Set%d のカード帖保存を削除しますか?",
+        "Clear the saved card book of Set%d?")
+    ui.MsgBox(string.format(msg, cd.current), "Cc_helper_cardbook_clear()", "None")
+end
+
+function Cc_helper_cardbook_clear()
+    local cd = g.cc_helper_settings[g.cid]
+    Cc_helper_ensure_sets(cd)
+    cd.sets[cd.current].cards = {}
+    Cc_helper_save_settings()
+    Cc_helper_setting_frame_init()
+end
+
+-- 카드 그림 이름(없으면 nil) / a card's art image name
+-- 🔑 v1.0.46(주인 요청 "뒷면 말고 카드마다 있는 그림 — 인벤 개선이 인벤에 보여 주는 그 그림"):
+--    인벤 개선(mini inventory_mod, yomae_menu_mini.lua 의 `image = TryGetProp(item_obj, "TooltipImage", "None")`)과
+--    팀 창고 개선(Another_warehouse 의 카드 칸)이 쓰는 **TooltipImage** 속성을 쓴다. CCH 의 레전드 · 여신 카드 칸도
+--    같은 그림을 9:13 칸(105×160)에 그린다(Cc_helper_slot_create_reserve). 없으면 Icon(v1.0.45 의 공통 아이콘)으로
+-- the per-card art: the TooltipImage property, the same one the inventory mod shows; Icon only as a fallback
+function Cc_helper_cardbook_image(clsid)
+    local cls = clsid ~= 0 and GetClassByType("Item", clsid) or nil
+    if not cls then
+        return nil, nil
+    end
+    local img = TryGetProp(cls, "TooltipImage", "None")
+    if type(img) ~= "string" or img == "" or img == "None" then
+        img = TryGetProp(cls, "Icon", "None")
+    end
+    if type(img) ~= "string" or img == "" or img == "None" then
+        img = nil
+    end
+    return img, cls.Name
+end
+
+-- 인벤/창고의 카드를 clsid 별로 모은다 / index the cards of an item list by class id
+function Cc_helper_cardbook_index(item_list, source, out)
+    local guid_list = item_list:GetGuidList()
+    for i = 0, guid_list:Count() - 1 do
+        local guid = guid_list:Get(i)
+        local it = item_list:GetItemByGuid(guid)
+        if it and not it.isLockState then
+            local obj = GetIES(it:GetObject())
+            if obj and TryGetProp(obj, "GroupName", "") == "Card" then
+                local clsid = obj.ClassID
+                out[clsid] = out[clsid] or {}
+                table.insert(out[clsid], {
+                    key = guid,
+                    guid = guid,
+                    exp = TryGetProp(obj, "ItemExp", 0),
+                    source = source
+                })
+            end
+        end
+    end
+    return out
+end
+
+-- 경험치가 같은 것 → 레벨이 같은 것 → 경험치가 가장 높은 것
+-- exact exp first, then same level, then the highest exp
+function Cc_helper_cardbook_pick(cands, clsid, want_exp, used)
+    if not cands then
+        return nil
+    end
+    local want_lv = Cc_helper_cardbook_lv(clsid, want_exp)
+    local best, best_rank = nil, 0
+    for _, c in ipairs(cands) do
+        if not used[c.key] then
+            local rank
+            if c.exp == want_exp then
+                rank = 3
+            elseif Cc_helper_cardbook_lv(clsid, c.exp) == want_lv then
+                rank = 2
+            else
+                rank = 1
+            end
+            if rank > best_rank or (rank == best_rank and best and c.exp > best.exp) then
+                best, best_rank = c, rank
+            end
+        end
+    end
+    return best
+end
+
+-- 프리셋이 서버에서 그 내용으로 바뀌었는지 / whether the preset page already holds the target
+function Cc_helper_cardbook_preset_matches(page, target)
+    local list = equipcard.GetCardPresetInfo(page)
+    if list == nil then
+        return false
+    end
+    local got = {}
+    for i = 0, list:Count() - 1 do
+        local info = list:Element(i)
+        got[info.slot_idx] = info.class_id
+    end
+    for i = 1, g.cc_cardbook.SLOTS do
+        if (got[i] or 0) ~= target[i].clsid then
+            return false
+        end
+    end
+    return true
+end
+
+function Cc_helper_cardbook_slots_match(target)
+    local cur = Cc_helper_cardbook_current()
+    for i = 1, g.cc_cardbook.SLOTS do
+        if cur[i].clsid ~= target[i].clsid then
+            return false
+        end
+    end
+    return true
+end
+
+function Cc_helper_cardbook_write_preset(page, target)
+    local card_list, exp_list = {}, {}
+    local any = false
+    for i = 1, g.cc_cardbook.SLOTS do
+        card_list[i] = target[i].clsid
+        exp_list[i] = target[i].clsid ~= 0 and target[i].exp or 0
+        any = any or target[i].clsid ~= 0
+    end
+    -- 🔑 빈 프리셋은 MCC 와 같은 형식({}, {})으로 쓴다. 12칸 0 으로 쓴 v0.99.22 는 빈 프리셋 적용이 안 먹혔다
+    -- an empty preset is written as empty lists, the form MCC uses (12 zeros did not work in v0.99.22)
+    if not any then
+        card_list, exp_list = {}, {}
+    end
+    SetCardPreset(page, card_list, exp_list)
+    -- 클라 캐시는 다시 요청해야 갱신된다(MCC 도 프리셋 창을 열면서 RequestCardPreset 을 불렀다)
+    -- the client cache refreshes on request (MCC triggered it by opening the preset window)
+    pcall(RequestCardPreset, page)
+end
+
+-- 실패 지점의 프리셋 내용·슬롯 상태를 남긴다 / log the preset page and the slots at a failure
+function Cc_helper_cardbook_dump(tag, page)
+    local parts = {}
+    local list = equipcard.GetCardPresetInfo(page)
+    if list == nil then
+        parts[#parts + 1] = "preset" .. page .. "=nil"
+    else
+        local items = {}
+        for i = 0, list:Count() - 1 do
+            local info = list:Element(i)
+            items[#items + 1] = info.slot_idx .. ":" .. info.class_id
+        end
+        parts[#parts + 1] = "preset" .. page .. "=[" .. table.concat(items, " ") .. "]"
+    end
+    local cur = {}
+    for i, c in ipairs(Cc_helper_cardbook_current()) do
+        cur[#cur + 1] = i .. ":" .. c.clsid
+    end
+    parts[#parts + 1] = "slots=[" .. table.concat(cur, " ") .. "]"
+    Cc_helper_cardbook_log(tag .. " " .. table.concat(parts, " "))
+end
+
+function Cc_helper_cardbook_empty_target()
+    local target = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        target[i] = {
+            clsid = 0,
+            exp = 0
+        }
+    end
+    return target
+end
+
+-- opts(v1.1.5 MCC 새 창이 이 엔진을 빌려 쓴다 — 없으면 예전 그대로 CCH 세트):
+--   cards = 목표 12칸({clsid, exp}, 없으면 지금 세트) · has_sel/sel = 다루는 칸({[칸] = true}, nil = 12칸 전부) ·
+--   tag = 알림 머리말("MCC") · standalone = 끝나면 CCH 다음 단계 대신 Monster_card_changer_v2_done
+-- opts (used by the v1.1.5 MCC window): override cards / handled slots / message tag / finish target
+function Cc_helper_cardbook_start(btn, mode, next_step, opts)
+    -- 이미 도는 중이면 두 번째는 무시한다 / ignore a second start while one is running
+    -- 🔴 v1.1.0 §2: 진행을 **버튼의 RunUpdateScript 가 아니라 ReserveScript 사슬**로 돌린다.
+    --    예전에는 창고(또는 인벤토리)의 CCH 버튼에 틱을 걸었는데, 그 창이 닫히거나 버튼이 다시 만들어지면 틱이 조용히
+    --    멈췄다 — 로그에 "start" 뒤 끝 줄이 없는 판이 여럿이고(11-23 · 11-25 · 11-30 · 12-06 · 12-07 · 12-11),
+    --    멈춘 판이 run 을 쥔 채 남아 다음 시작이 "already running" 으로 무시됐다. 12-11 넣기는 적용 직후에 멈춰
+    --    뺀 카드를 창고에 넣는 단계까지 가지 못했다
+    -- the run is driven by a ReserveScript chain, not the button's update script (which died with its window)
+    local now = imcTime.GetAppTime()
+    local old = g.cc_cardbook.run
+    if old then
+        if now - (old.beat or 0) < 3 then
+            Cc_helper_cardbook_log(mode .. " start ignored (already running)")
+            return false
+        end
+        -- 3초 넘게 박동이 없는 판은 죽은 판이다 → 버리고 새로 시작 / a run without a beat for 3s is dead
+        Cc_helper_cardbook_log(string.format("stale %s run dropped at step %s", tostring(old.mode), tostring(old.step)))
+    end
+    local preset = ui.GetFrame("monstercardpreset")
+    g.cc_cardbook.seq = (g.cc_cardbook.seq or 0) + 1
+    g.cc_cardbook.run = {
+        id = g.cc_cardbook.seq,
+        mode = mode,
+        next_step = next_step,
+        step = "plan",
+        t0 = now,
+        beat = now,
+        btn_name = btn and btn:GetName() or "none",
+        btn_top = btn and btn:GetTopParentFrame():GetName() or "none",
+        preset_was_open = preset ~= nil and preset:IsVisible() == 1
+    }
+    if type(opts) == "table" then
+        local run = g.cc_cardbook.run
+        run.cards_override = opts.cards
+        run.has_sel = opts.has_sel == true
+        run.sel_override = opts.sel
+        run.tag = opts.tag
+        run.standalone = opts.standalone == true
+    end
+    g.cc_cardbook.msg_tag = g.cc_cardbook.run.tag
+    Cc_helper_cardbook_log(string.format("%s start (#%d, button %s/%s%s)", mode, g.cc_cardbook.seq, g.cc_cardbook.run.btn_top,
+        g.cc_cardbook.run.btn_name, g.cc_cardbook.run.tag and (", " .. g.cc_cardbook.run.tag) or ""))
+    ReserveScript(string.format("Cc_helper_cardbook_pulse(%d)", g.cc_cardbook.seq), 0.1)
+    return true
+end
+
+-- 진행 알림. MCC 가 엔진을 빌려 쓰는 동안은 머리말 [CCH] → [MCC] / run messages; [MCC] while MCC drives the engine
+function Cc_helper_cardbook_msg(text)
+    local tag = g.cc_cardbook.msg_tag
+    if tag then
+        text = (string.gsub(text, "%[CCH%]", "[" .. tag .. "]"))
+    end
+    ui.SysMsg(text)
+end
+
+-- 이 판이 다루는 카드 · 칸 / the cards and slots this run works on
+function Cc_helper_cardbook_run_cards(run)
+    return run.cards_override or Cc_helper_cardbook_get()
+end
+
+function Cc_helper_cardbook_run_sel(run)
+    if run.has_sel then
+        return run.sel_override
+    end
+    return Cc_helper_cardbook_sel()
+end
+
+-- 0.1초마다 한 걸음. 판 번호가 다르면(버려진 판의 사슬) 그만둔다 / one step every 0.1s; a dropped run's chain ends here
+function Cc_helper_cardbook_pulse(id)
+    local run = g.cc_cardbook.run
+    if not run or run.id ~= id then
+        return
+    end
+    run.beat = imcTime.GetAppTime()
+    if Cc_helper_cardbook_tick() == 1 and g.cc_cardbook.run == run then
+        ReserveScript(string.format("Cc_helper_cardbook_pulse(%d)", id), 0.1)
+    end
+end
+
+-- 프리셋 기록 단계(꺼내기 · 넣기 공용, v1.1.0 §2). run.page 에 목표를 쓰고 서버 값이 목표와 같아질 때까지 기다린다.
+--   · 12칸 전부: 예전 그대로 — 2초 안에 확인이 안 와도 적용한다(MCC 가 그래 왔다)
+--   · 🔴 고른 칸만: **확인되지 않은 프리셋은 절대 적용하지 않는다.** 12-11 넣기에서 4번에 쓴 목표가 확인되지 않았는데
+--     ("preset4=[]") 그대로 적용해 4번의 옛 내용(빈 프리셋)이 먹었고 12칸이 전부 빠졌다.
+--     3초 안에 확인이 안 되면 다른 번호(0 ↔ 4)에 다시 쓰고, 그것도 안 되면 아무것도 바꾸지 않고 끝낸다
+-- shared preset step; in partial mode an unconfirmed page is never applied
+function Cc_helper_cardbook_step_preset(run, elapsed)
+    local now = imcTime.GetAppTime()
+    if not run.sent then
+        run.sent = true
+        run.req_at = now
+        if run.sel and run.page == g.cc_cardbook.PAGE_EMPTY then
+            run.dirty4 = true -- 끝날 때 4번을 빈 프리셋으로 되돌린다 / page 4 is restored to empty at the end
+        end
+        local parts = {}
+        for i = 1, g.cc_cardbook.SLOTS do
+            parts[#parts + 1] = i .. ":" .. run.target[i].clsid
+        end
+        Cc_helper_cardbook_log(string.format("%s write page %d target=[%s]", run.mode, run.page, table.concat(parts, " ")))
+        Cc_helper_cardbook_write_preset(run.page, run.target)
+        return "wait"
+    end
+    if Cc_helper_cardbook_preset_matches(run.page, run.target) then
+        Cc_helper_cardbook_log(string.format("%s page %d confirmed (%.1fs)", run.mode, run.page, elapsed))
+        return Cc_helper_cardbook_goto(run, "apply")
+    end
+    -- 클라 캐시는 요청해야 갱신된다 → 0.5초마다 다시 요청 / the client cache only refreshes on request
+    if now - (run.req_at or 0) > 0.5 then
+        run.req_at = now
+        pcall(RequestCardPreset, run.page)
+    end
+    -- 12-11 20:19 넣기: 0번 쓰기가 3초 동안 확인되지 않았다(4번은 0.2초). 첫 쓰기가 닿지 않았을 수 있어 1.5초에 한 번 더 쓴다
+    -- the first write may not land (page 0 stayed unconfirmed for 3s on 12-11): write once more at 1.5s
+    if run.sel and elapsed > 1.5 and not run.rewrote then
+        run.rewrote = true
+        Cc_helper_cardbook_log(string.format("%s page %d still unconfirmed - writing again", run.mode, run.page))
+        Cc_helper_cardbook_write_preset(run.page, run.target)
+        return "wait"
+    end
+    if not run.sel then
+        if elapsed > 2 then
+            Cc_helper_cardbook_dump("preset not confirmed, applying anyway", run.page)
+            return Cc_helper_cardbook_goto(run, "apply")
+        end
+        return "wait"
+    end
+    if elapsed > 3 then
+        Cc_helper_cardbook_dump("partial preset NOT confirmed, not applied", run.page)
+        if Cc_helper_cardbook_swap_page(run) then
+            return Cc_helper_cardbook_goto(run, "preset")
+        end
+        run.untouched = true
+        return "fail", Cc_helper_cardbook_step_name(run)
+    end
+    return "wait"
+end
+
+-- 고른 칸만: 다른 프리셋 번호(0 ↔ 4)로 한 번만 바꾼다 / partial mode: switch to the other page, once
+function Cc_helper_cardbook_swap_page(run)
+    if run.page_swapped then
+        return false
+    end
+    run.page_swapped = true
+    run.page = run.page == g.cc_cardbook.PAGE_EQUIP and g.cc_cardbook.PAGE_EMPTY or g.cc_cardbook.PAGE_EQUIP
+    Cc_helper_cardbook_log(run.mode .. " switching to page " .. run.page)
+    return true
+end
+
+function Cc_helper_cardbook_goto(run, step)
+    Cc_helper_cardbook_log(string.format("%s %s -> %s (%.1fs)", run.mode, run.step, step,
+        imcTime.GetAppTime() - run.t0))
+    run.step = step
+    run.t0 = imcTime.GetAppTime()
+    run.sent = nil
+    run.resent = nil
+    run.rewrote = nil
+    return "wait"
+end
+
+-- 단계 이름 → 사용자 문구 / step name -> user-facing text
+function Cc_helper_cardbook_step_name(run)
+    local t = Cc_helper_cardbook_t
+    local names = {
+        fetch = t("창고에서 카드 꺼내기", "倉庫からカード搬出", "taking cards from the warehouse"),
+        preset = t("카드첩 프리셋 기록", "カード帖プリセット記録", "writing the card preset"),
+        apply = t("카드 바꾸기", "カード入れ替え", "swapping cards"),
+        retry_empty = t("카드 바꾸기(재시도)", "カード入れ替え(再試行)", "swapping cards (retry)"),
+        retry_apply = t("카드 바꾸기(재시도)", "カード入れ替え(再試行)", "swapping cards (retry)"),
+        retry_alt = run.mode == "take" and t("카드 바꾸기(재시도)", "カード入れ替え(再試行)", "swapping cards (retry)") or
+            t("카드 빼기(재시도)", "カード取り外し(再試行)", "removing cards (retry)"),
+        store = t("창고에 카드 넣기", "倉庫へカード搬入", "storing cards in the warehouse")
+    }
+    return names[run.step] or run.step
+end
+
+function Cc_helper_cardbook_tick()
+    local run = g.cc_cardbook.run
+    if not run then
+        return 0
+    end
+    -- 부분 교체가 4번에 쓴 목표를 빈 프리셋으로 돌려 놓는 중 / putting page 4 back to the empty preset
+    if run.restore then
+        if imcTime.GetAppTime() - run.restore.at > 1.5 or
+            Cc_helper_cardbook_preset_matches(g.cc_cardbook.PAGE_EMPTY, Cc_helper_cardbook_empty_target()) then
+            return Cc_helper_cardbook_finish(run.restore.ok, run.restore.why)
+        end
+        return 1
+    end
+    local ok, res, why = pcall(Cc_helper_cardbook_step, run)
+    if not ok then
+        Cc_helper_cardbook_log("ERROR " .. tostring(res))
+        res, why = "fail", "script error"
+    end
+    if res == "wait" then
+        return 1
+    end
+    if run.dirty4 then
+        run.restore = {
+            ok = res == "done",
+            why = why,
+            at = imcTime.GetAppTime()
+        }
+        Cc_helper_cardbook_log("restore empty preset " .. g.cc_cardbook.PAGE_EMPTY)
+        pcall(Cc_helper_cardbook_write_preset, g.cc_cardbook.PAGE_EMPTY, Cc_helper_cardbook_empty_target())
+        return 1
+    end
+    return Cc_helper_cardbook_finish(res == "done", why)
+end
+
+-- 끝 알림 한 줄: "카드 N칸 교체", 안 된 칸이 있으면 칸 이름 / the one-line result
+function Cc_helper_cardbook_report(run, ok, why)
+    local t = Cc_helper_cardbook_t
+    local changed, failed = 0, {}
+    if run.start and run.target then
+        local cur = Cc_helper_cardbook_current()
+        for i = 1, g.cc_cardbook.SLOTS do
+            if cur[i].clsid ~= run.start[i].clsid or cur[i].exp ~= run.start[i].exp then
+                changed = changed + 1
+            end
+            if cur[i].clsid ~= run.target[i].clsid or (run.missing and run.missing[i]) then
+                failed[#failed + 1] = Cc_helper_cardbook_slot_name(i)
+            end
+        end
+    end
+    local fail_text = ""
+    if #failed > 0 then
+        fail_text = " - " .. t("실패한 칸: ", "失敗した枠: ", "failed slots: ") .. table.concat(failed, ", ")
+    end
+    Cc_helper_cardbook_log(string.format("%s result: changed %d%s", run.mode, changed, fail_text))
+    if not ok and run.untouched then
+        Cc_helper_cardbook_msg(t("{ol}[CCH] 카드첩: 프리셋 기록이 확인되지 않아 카드를 바꾸지 않았습니다",
+            "{ol}[CCH] カード帖: プリセットの記録が確認できないためカードは変更していません",
+            "{ol}[CCH] Card book: the preset write was not confirmed, cards left unchanged"))
+    elseif not ok then
+        local msg = t("{ol}[CCH] 카드첩: '%s' 단계가 끝나지 않아 건너뜁니다", "{ol}[CCH] カード帖: '%s' が完了しないためスキップします",
+            "{ol}[CCH] Card book: '%s' did not finish, skipped")
+        Cc_helper_cardbook_msg(string.format(msg, tostring(why)) .. fail_text)
+    elseif not run.quiet and (changed > 0 or #failed > 0) then
+        local msg = t("{ol}[CCH] 카드 %d칸 교체", "{ol}[CCH] カード %d枠 入れ替え", "{ol}[CCH] %d card slots swapped")
+        Cc_helper_cardbook_msg(string.format(msg, changed) .. fail_text)
+    end
+end
+
+function Cc_helper_cardbook_finish(ok, why)
+    local run = g.cc_cardbook.run
+    g.cc_cardbook.run = nil
+    pcall(Cc_helper_cardbook_report, run, ok, why)
+    Cc_helper_cardbook_log(run.mode .. (ok and " done" or (" FAIL at " .. tostring(why))))
+    -- 프리셋 기록이 프리셋 창을 띄울 수 있다 → 우리가 연 것이면 닫는다
+    -- writing a preset can pop the preset window; close it unless the user had it open
+    if not run.preset_was_open then
+        ui.CloseFrame("monstercardpreset")
+    end
+    g.cc_cardbook.msg_tag = nil
+    -- MCC 창에서 시작한 판: CCH 단계로 넘기지 않는다 / a run started from the MCC window does not continue CCH
+    if run.standalone then
+        local ok2, err = pcall(Monster_card_changer_v2_done, run, ok)
+        if not ok2 then
+            Cc_helper_cardbook_log("MCC done ERROR " .. tostring(err))
+        end
+        return 0
+    end
+    -- 시작한 버튼을 이름으로 다시 찾는다(그 사이 창이 닫혔거나 버튼이 다시 만들어졌을 수 있다)
+    -- look the starting button up again by name; its window may have closed or rebuilt it meanwhile
+    local top = ui.GetFrame(run.btn_top)
+    local btn = top and GET_CHILD_RECURSIVELY(top, run.btn_name) or nil
+    if not btn then
+        Cc_helper_cardbook_log(string.format("button %s/%s is gone - CCH step %s not continued", run.btn_top, run.btn_name,
+            tostring(run.next_step)))
+        return 0
+    end
+    if run.mode == "take" then
+        Cc_helper_take_item(nil, btn, nil, run.next_step)
+    else
+        Cc_helper_putitem(nil, btn, nil, run.next_step)
+    end
+    return 0
+end
+
+function Cc_helper_cardbook_step(run)
+    if run.mode == "take" then
+        return Cc_helper_cardbook_step_take(run)
+    end
+    return Cc_helper_cardbook_step_put(run)
+end
+
+-- 고른 칸 번호를 차례로 / picked slot numbers in order
+function Cc_helper_cardbook_sel_list(sel)
+    local list = {}
+    for i = 1, g.cc_cardbook.SLOTS do
+        if sel[i] then
+            list[#list + 1] = i
+        end
+    end
+    return list
+end
+
+-- 꺼내기: 저장한 12칸을 실제 카드에 맞춘다 / take: resolve the saved 12 entries to real cards
+--   quiet = true 면 계산만 한다(로그 · 안내 없음) — 설정창의 "꺼내면" 미리 보기가 같은 계산을 쓴다(v1.1.0 §4)
+--   🔴 v1.1.0 §3: 고른 칸인데 세트에 저장한 카드가 없으면(빈칸으로 저장됨) **그 칸을 건드리지 않고** 알린다.
+--      전에는 "비운다"가 목표였다 — 주인 12-11 20:20 꺼내기가 아무것도 안 한 원인이 이것이다: 세트 1 의 7 · 8 · 9번이
+--      빈칸으로 저장돼 있어 목표(빈칸) = 지금(빈칸)이었다. 넣기 · 꺼내기는 세트 저장값을 쓰지 않는다(읽기만 한다)
+-- quiet: compute only (the config window's preview shares this); a picked slot with no saved card is left alone
+function Cc_helper_cardbook_plan_take(run, quiet)
+    local slots = g.cc_cardbook.SLOTS
+    local cards = Cc_helper_cardbook_run_cards(run)
+    local cur = Cc_helper_cardbook_current()
+    local sel = Cc_helper_cardbook_run_sel(run) -- nil = 12칸 전부 / nil = all 12
+    run.sel = sel
+    run.page = g.cc_cardbook.PAGE_EQUIP
+    run.start = cur
+    run.missing = {}
+    run.src = {}
+    run.nosave = {}
+    local accountwarehouse = ui.GetFrame("accountwarehouse")
+    local wh_open = accountwarehouse ~= nil and accountwarehouse:IsVisible() == 1
+    run.wh_open = wh_open
+    local pool = {}
+    Cc_helper_cardbook_index(session.GetInvItemList(), "inv", pool)
+    if wh_open then
+        Cc_helper_cardbook_index(session.GetEtcItemList(IT_ACCOUNT_WAREHOUSE), "wh", pool)
+    end
+    -- 다른 칸에 이미 끼워져 있는 카드도 후보다 / cards equipped in another slot are candidates too
+    -- 🔑 부분 교체: 고르지 않은 칸의 카드는 후보가 아니다(그 칸에서 빼 오면 안 된다)
+    --    partial: cards in unpicked slots are never candidates
+    for j = 1, slots do
+        local c = cur[j]
+        if c.clsid ~= 0 and (not sel or sel[j]) then
+            pool[c.clsid] = pool[c.clsid] or {}
+            table.insert(pool[c.clsid], {
+                key = "slot" .. j,
+                exp = c.exp,
+                source = "slot"
+            })
+        end
+    end
+    local used, target, take, missing = {}, {}, {}, {}
+    -- 1차: 이미 그 칸에 맞는 카드가 끼워져 있으면 그대로 / pass 1: keep slots that already match
+    for i = 1, slots do
+        local want = cards[i]
+        local wid = want and tonumber(want.clsid) or 0
+        if sel and not sel[i] then
+            target[i] = cur[i] -- 고르지 않은 칸 = 지금 카드 그대로 / unpicked slot keeps its card
+        elseif wid ~= 0 and cur[i].clsid == wid and
+            Cc_helper_cardbook_lv(wid, cur[i].exp) == Cc_helper_cardbook_lv(wid, want.exp or 0) then
+            target[i] = cur[i]
+            used["slot" .. i] = true
+        elseif wid == 0 and sel then
+            -- 고른 칸인데 저장한 카드가 없다 → 그대로 둔다 / picked but nothing saved for it: leave it alone
+            target[i] = cur[i]
+            used["slot" .. i] = true
+            run.nosave[#run.nosave + 1] = i
+        elseif wid == 0 then
+            target[i] = {
+                clsid = 0,
+                exp = 0
+            }
+        end
+    end
+    -- 2차: 나머지를 인벤 → 창고 → 다른 칸 순으로 찾는다 / pass 2: find the rest
+    for i = 1, slots do
+        if not target[i] then
+            local want = cards[i]
+            local wid = tonumber(want.clsid)
+            local pick = Cc_helper_cardbook_pick(pool[wid], wid, want.exp or 0, used)
+            if pick then
+                used[pick.key] = true
+                target[i] = {
+                    clsid = wid,
+                    exp = pick.exp
+                }
+                if pick.source == "wh" then
+                    take[#take + 1] = pick.guid
+                end
+                run.src[i] = pick.source
+                if not quiet then
+                    Cc_helper_cardbook_log(string.format("slot %d: %d exp %d from %s", i, wid, pick.exp, pick.source))
+                end
+            else
+                local cls = GetClassByType("Item", wid)
+                missing[#missing + 1] = cls and cls.Name or tostring(wid)
+                target[i] = cur[i] -- 못 찾으면 지금 카드를 둔다 / keep what is there
+                used["slot" .. i] = true
+                run.missing[i] = true
+                if not quiet then
+                    Cc_helper_cardbook_log(string.format("slot %d: %d not found (warehouse %s)", i, wid,
+                        wh_open and "open" or "closed"))
+                end
+            end
+        end
+    end
+    if not quiet then
+        local t = Cc_helper_cardbook_t
+        Cc_helper_cardbook_log(string.format("take plan: %s picked=[%s] nosave=[%s] fetch=%d warehouse=%s",
+            sel and "partial" or "all12", sel and table.concat(Cc_helper_cardbook_sel_list(sel), " ") or "all",
+            table.concat(run.nosave, " "), #take, wh_open and "open" or "closed"))
+        if #missing > 0 then
+            local msg = t("{ol}[CCH] 카드첩: 찾지 못한 카드 - %s", "{ol}[CCH] カード帖: 見つからないカード - %s",
+                "{ol}[CCH] Card book: not found - %s")
+            if not wh_open then
+                msg = msg .. t(" (팀 창고가 닫혀 있어 인벤토리만 찾았습니다)", " (チーム倉庫が閉じているためインベントリのみ検索)",
+                    " (team warehouse closed - only the bag was searched)")
+            end
+            Cc_helper_cardbook_msg(string.format(msg, table.concat(missing, ", ")))
+        end
+        if #run.nosave > 0 and not run.tag then
+            local msg = t("{ol}[CCH] 카드첩: %s번 칸은 세트에 저장한 카드가 없어 끼울 것이 없습니다 - 카드를 끼운 뒤 '지금 낀 카드를 이 세트에 저장'을 누르세요",
+                "{ol}[CCH] カード帖: %s番の枠はセットに保存したカードがなく、装着するものがありません - カードを装着して「今のカードをこのセットに保存」を押してください",
+                "{ol}[CCH] Card book: slot %s has no saved card, nothing to equip - equip the cards, then save them to this set")
+            ui.SysMsg(string.format(msg, table.concat(run.nosave, ", ")))
+        end
+    end
+    run.target = target
+    run.take = take
+    run.handle = wh_open and accountwarehouse:GetUserIValue("HANDLE") or 0
+    -- 인벤에 필요한 빈칸 = 창고에서 꺼내는 장수 + 칸에서 빠져 인벤으로 오는 장수(가장 나쁜 순서 기준)
+    -- bag room needed: cards fetched plus cards pushed out of their slots (worst-case order)
+    run.need = #take
+    for j = 1, slots do
+        if cur[j].clsid ~= 0 and (not sel or sel[j]) and not used["slot" .. j] then
+            run.need = run.need + 1
+        end
+    end
+end
+
+function Cc_helper_cardbook_step_take(run)
+    local elapsed = imcTime.GetAppTime() - run.t0
+    if run.step == "plan" then
+        Cc_helper_cardbook_plan_take(run)
+        if Cc_helper_cardbook_slots_match(run.target) then
+            return "done"
+        end
+        if run.sel and not Cc_helper_cardbook_room_check(run, run.need) then
+            return "done"
+        end
+        if #run.take > 0 then
+            session.ResetItemList()
+            for _, guid in ipairs(run.take) do
+                session.AddItemID(guid, 1)
+            end
+            item.TakeItemFromWarehouse_List(IT_ACCOUNT_WAREHOUSE, session.GetItemIDList(), run.handle)
+            return Cc_helper_cardbook_goto(run, "fetch")
+        end
+        return Cc_helper_cardbook_goto(run, "preset")
+    elseif run.step == "fetch" then
+        -- 꺼낸 카드가 전부 인벤에 들어올 때까지 / until every taken card is in the inventory
+        for _, guid in ipairs(run.take) do
+            if session.GetInvItemByGuid(guid) == nil then
+                if elapsed > 6 then
+                    return "fail", Cc_helper_cardbook_step_name(run)
+                end
+                return "wait"
+            end
+        end
+        return Cc_helper_cardbook_goto(run, "preset")
+    elseif run.step == "preset" then
+        return Cc_helper_cardbook_step_preset(run, elapsed)
+    elseif run.step == "apply" or run.step == "retry_apply" then
+        -- retry_apply 는 12칸 전부 방식의 재시도(빈 프리셋을 거친 뒤 0번) / retry_apply belongs to the all-12 retry
+        local page = run.step == "apply" and run.page or g.cc_cardbook.PAGE_EQUIP
+        if not run.sent then
+            run.sent = true
+            Cc_helper_cardbook_log(string.format("take apply page %d", page))
+            pc.ReqExecuteTx_NumArgs("SCR_TX_APPLY_CARD_PRESET", page)
+            return "wait"
+        end
+        if Cc_helper_cardbook_slots_match(run.target) then
+            return "done"
+        end
+        if run.sel then
+            -- 🔑 고른 칸만: 빈 프리셋을 거치지 않는다(나머지 칸까지 빠진다). 3초 안에 안 먹으면 다른 번호에
+            --    같은 목표를 쓰고(확인한 뒤) 적용한다. 그것도 안 되면 끝낸다
+            -- partial: never via the empty page; retry once through the other page (written and confirmed first)
+            if elapsed > 3 then
+                Cc_helper_cardbook_dump("partial apply no effect", page)
+                if Cc_helper_cardbook_swap_page(run) then
+                    return Cc_helper_cardbook_goto(run, "preset")
+                end
+                return "fail", Cc_helper_cardbook_step_name(run)
+            end
+            return "wait"
+        end
+        -- 같은 칸을 연달아 적용하면 "이미 적용된 프리셋" 으로 거절될 수 있다 → 빈 프리셋을 거쳐 한 번 더
+        -- re-applying the same page may be refused ("already applied") -> go through the empty page once
+        if run.step == "apply" and elapsed > 3 then
+            Cc_helper_cardbook_dump("apply no effect", g.cc_cardbook.PAGE_EQUIP)
+            return Cc_helper_cardbook_goto(run, "retry_empty")
+        elseif elapsed > 6 then
+            Cc_helper_cardbook_dump("apply FAIL", g.cc_cardbook.PAGE_EQUIP)
+            return "fail", Cc_helper_cardbook_step_name(run)
+        end
+        return "wait"
+    elseif run.step == "retry_empty" then
+        if not run.sent then
+            run.sent = true
+            Cc_helper_cardbook_write_preset(g.cc_cardbook.PAGE_EMPTY, Cc_helper_cardbook_empty_target())
+            run.empty_sent_at = imcTime.GetAppTime()
+            return "wait"
+        end
+        if not run.resent and imcTime.GetAppTime() - run.empty_sent_at > 1 then
+            run.resent = true
+            pc.ReqExecuteTx_NumArgs("SCR_TX_APPLY_CARD_PRESET", g.cc_cardbook.PAGE_EMPTY)
+            return "wait"
+        end
+        if run.resent and Cc_helper_cardbook_slots_match(Cc_helper_cardbook_empty_target()) then
+            return Cc_helper_cardbook_goto(run, "retry_apply")
+        elseif elapsed > 6 then
+            return "fail", Cc_helper_cardbook_step_name(run)
+        end
+        return "wait"
+    end
+    return "fail", tostring(run.step)
+end
+
+-- 넣기: 빈 프리셋으로 전부 빼고 빠진 카드를 창고에 넣는다
+-- 고른 칸만(v1.0.40, v1.1.0 §2 에서 고침): 고른 칸만 비운 목표(나머지 칸 = 지금 카드 그대로)를 **0번**에 쓰고,
+--   서버 값이 확인된 뒤에만 적용한다. 안 되면 4번으로 한 번 더(역시 확인 뒤). 12칸 전부는 예전 그대로 4번 → 재시도 0번
+--   🔴 v1.0.40 은 4번에 쓰고 확인이 안 와도 적용했다 → 4번의 옛 내용(빈 프리셋)이 먹어 12칸이 전부 빠졌다(12-11 로그)
+-- put: empty all slots with the empty preset, then store the removed cards
+function Cc_helper_cardbook_step_put(run)
+    local now = imcTime.GetAppTime()
+    local elapsed = now - run.t0
+    if run.step == "plan" then
+        local cur = Cc_helper_cardbook_current()
+        local sel = Cc_helper_cardbook_run_sel(run) -- nil = 12칸 전부 / nil = all 12
+        run.sel = sel
+        run.start = cur
+        run.target = Cc_helper_cardbook_empty_target()
+        run.removed = {}
+        local classes = {}
+        for i = 1, g.cc_cardbook.SLOTS do
+            if sel and not sel[i] then
+                run.target[i] = cur[i] -- 고르지 않은 칸 = 지금 카드 그대로 / unpicked slot keeps its card
+            elseif cur[i].clsid ~= 0 then
+                table.insert(run.removed, {
+                    clsid = cur[i].clsid,
+                    exp = cur[i].exp
+                })
+                classes[cur[i].clsid] = true
+            end
+        end
+        run.page = sel and g.cc_cardbook.PAGE_EQUIP or g.cc_cardbook.PAGE_EMPTY
+        local out, keep = {}, 0
+        for i = 1, g.cc_cardbook.SLOTS do
+            if run.target[i].clsid ~= 0 then
+                keep = keep + 1
+            elseif cur[i].clsid ~= 0 then
+                out[#out + 1] = i .. ":" .. cur[i].clsid
+            end
+        end
+        Cc_helper_cardbook_log(string.format("put plan: %s remove=[%s] keep=%d page=%d", sel and "partial" or "all12",
+            table.concat(out, " "), keep, run.page))
+        -- 빼는 카드가 세트에 저장한 카드와 다르면 꺼내기 때 돌아오지 않는다 → 미리 알린다(v1.1.0 §3)
+        -- a removed card that is not the saved one will not come back on take-out: say so up front
+        local saved, stray = Cc_helper_cardbook_get(), {}
+        if run.tag then
+            saved = nil -- MCC: CCH 세트와 무관 / MCC has no CCH set to compare with
+        end
+        for i = 1, saved and g.cc_cardbook.SLOTS or 0 do
+            if run.target[i].clsid == 0 and cur[i].clsid ~= 0 and
+                (saved[i] and tonumber(saved[i].clsid) or 0) ~= cur[i].clsid then
+                stray[#stray + 1] = i
+            end
+        end
+        if #stray > 0 then
+            Cc_helper_cardbook_log("put: removed cards differ from the saved set at slots " .. table.concat(stray, " "))
+            ui.SysMsg(string.format(Cc_helper_cardbook_t(
+                "{ol}[CCH] 카드첩: %s번 칸에서 빼는 카드는 세트에 저장한 카드와 달라 꺼내기 때 돌아오지 않습니다",
+                "{ol}[CCH] カード帖: %s番の枠から外すカードはセットに保存したカードと異なるため、搬出時に戻りません",
+                "{ol}[CCH] Card book: the cards removed from slot %s are not the saved ones and will not return on take-out"),
+                table.concat(stray, ", ")))
+        end
+        if #run.removed == 0 then
+            return "done"
+        end
+        if sel and not Cc_helper_cardbook_room_check(run, #run.removed) then
+            return "done"
+        end
+        -- 빼기 전에 인벤에 있던 같은 종류 카드는 넣지 않는다 / never store cards that were already in the bag
+        run.before = {}
+        local pool = Cc_helper_cardbook_index(session.GetInvItemList(), "inv", {})
+        for clsid in pairs(classes) do
+            for _, c in ipairs(pool[clsid] or {}) do
+                run.before[c.guid] = true
+            end
+        end
+        run.claimed = {}
+        return Cc_helper_cardbook_goto(run, "preset")
+    elseif run.step == "preset" then
+        return Cc_helper_cardbook_step_preset(run, elapsed)
+    elseif run.step == "apply" or run.step == "retry_alt" then
+        -- retry_alt: 같은 칸이 "이미 적용됨" 으로 거절됐을 수 있다 → 장착용 칸(0번)을 비워서 적용
+        -- retry_alt: the empty page may have been refused as already applied -> empty page 0 and apply it
+        local page = run.step == "apply" and run.page or g.cc_cardbook.PAGE_EQUIP
+        if not run.sent then
+            run.sent = true
+            Cc_helper_cardbook_log(string.format("put %s page %d", run.step, page))
+            if run.step == "retry_alt" then
+                Cc_helper_cardbook_write_preset(page, run.target)
+                run.apply_at = imcTime.GetAppTime() + 1.0 -- 기록이 먼저 닿게 / let the write land first
+            else
+                pc.ReqExecuteTx_NumArgs("SCR_TX_APPLY_CARD_PRESET", page)
+            end
+            return "wait"
+        end
+        if run.apply_at and imcTime.GetAppTime() >= run.apply_at then
+            run.apply_at = nil
+            pc.ReqExecuteTx_NumArgs("SCR_TX_APPLY_CARD_PRESET", page)
+        end
+        if Cc_helper_cardbook_slots_match(run.target) then
+            local accountwarehouse = ui.GetFrame("accountwarehouse")
+            if accountwarehouse == nil or accountwarehouse:IsVisible() ~= 1 then
+                -- 창고가 닫혀 있으면 넣을 수 없다 → 뺀 카드는 인벤에 남는다고 알린다 / no warehouse: say the cards stay in the bag
+                Cc_helper_cardbook_log("put: warehouse is closed - removed cards stay in the bag")
+                Cc_helper_cardbook_msg(Cc_helper_cardbook_t("{ol}[CCH] 카드첩: 팀 창고가 닫혀 있어 뺀 카드는 인벤토리에 남았습니다",
+                    "{ol}[CCH] カード帖: チーム倉庫が閉じているため、外したカードはインベントリに残りました",
+                    "{ol}[CCH] Card book: the team warehouse is closed, removed cards stay in the bag"))
+                return "done"
+            end
+            run.handle = accountwarehouse:GetUserIValue("HANDLE")
+            return Cc_helper_cardbook_goto(run, "store")
+        end
+        if run.sel then
+            -- 고른 칸만: 3초 안에 안 먹으면 다른 번호에 같은 목표를 쓰고(확인한 뒤) 적용. 그것도 안 되면 끝낸다
+            -- partial: retry once through the other page, written and confirmed first
+            if elapsed > 3 then
+                Cc_helper_cardbook_dump("partial apply no effect", page)
+                if Cc_helper_cardbook_swap_page(run) then
+                    return Cc_helper_cardbook_goto(run, "preset")
+                end
+                return "fail", Cc_helper_cardbook_step_name(run)
+            end
+            return "wait"
+        end
+        if run.step == "apply" and elapsed > 3 then
+            Cc_helper_cardbook_dump("empty apply no effect", page)
+            return Cc_helper_cardbook_goto(run, "retry_alt")
+        elseif elapsed > 7 then
+            Cc_helper_cardbook_dump("empty apply FAIL", page)
+            return "fail", Cc_helper_cardbook_step_name(run)
+        end
+        return "wait"
+    elseif run.step == "store" then
+        local pending = false
+        for _, e in ipairs(run.removed) do
+            if not e.done then
+                if e.guid then
+                    if session.GetInvItemByGuid(e.guid) == nil then
+                        e.done = true
+                    else
+                        pending = true
+                    end
+                elseif now - (run.last_put or 0) >= 0.2 then
+                    local guid = Cc_helper_cardbook_find_removed(e, run)
+                    if guid then
+                        run.claimed[guid] = true
+                        e.guid = guid
+                        run.last_put = now
+                        Cc_helper_cardbook_log(string.format("store %d exp %d guid %s", e.clsid, e.exp, tostring(guid)))
+                        item.PutItemToWarehouse(IT_ACCOUNT_WAREHOUSE, guid, 1, run.handle, Cc_helper_get_goal_index(guid))
+                        pending = true
+                    elseif elapsed > 3 then
+                        e.done = true
+                        Cc_helper_cardbook_log(string.format("removed %d exp %d not found in bag", e.clsid, e.exp))
+                    else
+                        pending = true
+                    end
+                else
+                    pending = true
+                end
+            end
+        end
+        if not pending then
+            local stored = 0
+            for _, e in ipairs(run.removed) do
+                if e.guid then
+                    stored = stored + 1
+                end
+            end
+            Cc_helper_cardbook_log(string.format("store finished: %d of %d cards went to the warehouse", stored, #run.removed))
+            return "done"
+        elseif elapsed > 12 then
+            return "fail", Cc_helper_cardbook_step_name(run)
+        end
+        return "wait"
+    end
+    return "fail", tostring(run.step)
+end
+
+-- 빠진 카드를 인벤에서 찾는다(빼기 전부터 있던 것 제외, 경험치 같은 것 우선)
+-- find a removed card in the bag: skip pre-existing ones, prefer the same exp
+function Cc_helper_cardbook_find_removed(e, run)
+    local pool = Cc_helper_cardbook_index(session.GetInvItemList(), "inv", {})
+    local best
+    for _, c in ipairs(pool[e.clsid] or {}) do
+        if not run.before[c.guid] and not run.claimed[c.guid] then
+            if c.exp == e.exp then
+                return c.guid
+            end
+            best = best or c.guid
+        end
+    end
+    return best
 end
 -- cc_helper ここまで
 
@@ -18236,8 +19871,15 @@ function indun_list_viewer_on_init()
         end
     end
     g.addon:RegisterMsg("ESCAPE_PRESSED", "Indun_list_viewer_ESCAPE_PRESSED")
-    g.setup_hook_and_event(g.addon, "STATUS_SELET_REPRESENTATION_CLASS",
-        "Indun_list_viewer_STATUS_SELET_REPRESENTATION_CLASS", true)
+    if type(_G["STATUS_SELET_REPRESENTATION_CLASS"]) == "function" then
+        g.setup_hook_and_event(g.addon, "STATUS_SELET_REPRESENTATION_CLASS",
+            "Indun_list_viewer_STATUS_SELET_REPRESENTATION_CLASS", true)
+    else
+        -- v1.3.1(yomae_menu v1.1.5 묶음 7): 새 클라는 F1 의 직업 드롭리스트(STATUS_OPEN_CLASS_DROPLIST · STATUS_SELET_REPRESENTATION_CLASS)가 없어졌다.
+        --   대표 직업이 바뀌면 서버가 보내는 메시지(새 status.lua 의 ON_UPDATE_REPRESENTATION_CLASS_ICON 과 같은 것)를 직접 받는다 — 읽기만
+        -- new client: record the representative class from the server's message instead of the removed status hook
+        g.addon:RegisterMsg("UPDATE_REPRESENTATION_CLASS_ICON", "Indun_list_viewer_on_representation_class")
+    end
     g.setup_hook(Indun_list_viewer_EXPIREDITEM_ALERT_OK_BTN, "EXPIREDITEM_ALERT_OK_BTN")
 end
 
@@ -18510,10 +20152,44 @@ function Indun_list_viewer_sort_characters()
 end
 
 function Indun_list_viewer_STATUS_SELET_REPRESENTATION_CLASS(my_frame, my_msg)
-    if not g.ilv_settings then
+    local _, select_key = g.get_event_args(my_msg)
+    Indun_list_viewer_record_president(select_key)
+end
+
+-- 새 클라: 서버가 대표 직업을 바꿨다(argNum = 직업 ClassID) / new client: the server changed the representative class
+function Indun_list_viewer_on_representation_class(frame, msg, arg_str, rep_id)
+    if tonumber(rep_id) and tonumber(rep_id) > 0 then
+        Indun_list_viewer_record_president(rep_id)
+    end
+end
+
+-- 새 클라의 우클릭 메뉴: 내 직업 목록 → 고르면 게임과 같은 요청(ChangeRepresentationClass, 새 status.lua 의 STATUS_F1_SELECT_CLASS 와 같다)
+-- new client right-click: our own job menu, then the same request the new F1 sends
+function Indun_list_viewer_class_menu(parent, ctrl)
+    local pc_job_info = session.GetMainSession():GetPCJobInfo()
+    local gender = info.GetGender(session.GetMyHandle())
+    local context = ui.CreateContextMenu("indun_list_viewer_class_menu",
+        Indun_panel_entry_t("{ol}표시 아이콘(대표 직업)", "{ol}表示アイコン(代表職業)", "{ol}Display icon (main class)"), 0, 0, 0, 0)
+    for i = 0, pc_job_info:GetJobCount() - 1 do
+        local job = GetClassByType("Job", pc_job_info:GetJobInfoByIndex(i).jobID)
+        if job then
+            ui.AddContextMenuItem(context, "{ol}" .. GET_JOB_NAME(job, gender),
+                string.format("Indun_list_viewer_class_pick(%d)", job.ClassID))
+        end
+    end
+    ui.OpenContextMenu(context)
+end
+
+function Indun_list_viewer_class_pick(job_id)
+    if type(ChangeRepresentationClass) == "function" and tonumber(job_id) then
+        ChangeRepresentationClass(tonumber(job_id)) -- 기록은 서버 메시지에서 / recorded on the server's message
+    end
+end
+
+function Indun_list_viewer_record_president(select_key)
+    if not g.ilv_settings or not g.ilv_settings.chars or not g.ilv_settings.chars[g.login_name] then
         return
     end
-    local _, select_key = g.get_event_args(my_msg)
     local pc_job_info = session.GetMainSession():GetPCJobInfo()
     local job_count = pc_job_info:GetJobCount()
     local job_id_parts = {}
@@ -18971,15 +20647,18 @@ function Indun_list_viewer_job_slot(indun_list_viewer, data, y)
         end
     end
     local tooltip_text = "{ol}" .. table.concat(tooltip_parts, "{nl}")
-    -- 2026-12-15 UI 패치: 새 클라에는 대표 직업 고르기(STATUS_OPEN_CLASS_DROPLIST · STATUS_SELET_REPRESENTATION_CLASS)가 없다 → 우클릭을 달지 않는다
-    -- the representative-class picker is gone from the new client; no right-click then
-    if g.login_name == pc_name and type(_G["STATUS_OPEN_CLASS_DROPLIST"]) == "function" then
+    if g.login_name == pc_name then
         local r_click_text = (g.lang == "Japanese") and "右クリック: 表示アイコン選択" or
                                  "Right-click: Select Display Icon"
         tooltip_text = tooltip_text .. "{nl} {nl}" .. r_click_text
-        job_slot:SetEventScript(ui.RBUTTONDOWN, "STATUS_OPEN_CLASS_DROPLIST")
+        -- v1.3.1(yomae_menu v1.1.5 묶음 7): 새 클라에는 게임의 직업 드롭리스트 함수가 없다 → 우리 메뉴 / new client: our own job menu
+        local class_scp = type(_G["STATUS_OPEN_CLASS_DROPLIST"]) == "function" and "STATUS_OPEN_CLASS_DROPLIST" or
+                              "Indun_list_viewer_class_menu"
+        job_slot:SetEventScript(ui.RBUTTONDOWN, class_scp)
         local name_text = GET_CHILD_RECURSIVELY(gb, pc_name)
-        name_text:SetEventScript(ui.RBUTTONDOWN, "STATUS_OPEN_CLASS_DROPLIST")
+        if name_text then
+            name_text:SetEventScript(ui.RBUTTONDOWN, class_scp)
+        end
     end
     if type(_G["INSTANTCC_ON_INIT"]) == "function" and g.settings.instant_cc.use == 1 then -- InstantCCアドオン連携
         local cc_text = (g.lang == "Japanese") and "左クリック: キャラクターチェンジ" or
@@ -19854,6 +21533,27 @@ end
 
 -- 훅: 각인 저장이 끝났을 때(원본 먼저) — 우리 목록이 떠 있으면 다시 그린다 / redraw our list after a save
 function Goddess_icor_manager_on_engrave_saved()
+    -- 우리 저장 상자가 보낸 요청이면 저장한 아이커 종류를 적어 둔다(목록의 [540]상급 같은 표시) / remember the icor class we saved
+    local sent = g.gim_save and g.gim_save.sent
+    if sent then
+        g.gim_save.sent = nil
+        if g.gim_save.guid == sent.guid then
+            g.gim_save.guid = nil
+        end
+        local cd = g.gim_settings and g.gim_settings[g.cid]
+        if cd then
+            if type(cd.icor_ids) ~= "table" then
+                cd.icor_ids = {}
+            end
+            local key = tostring(sent.preset)
+            if type(cd.icor_ids[key]) ~= "table" then
+                cd.icor_ids[key] = {}
+            end
+            cd.icor_ids[key][sent.spot] = sent.cls_id
+            Goddess_icor_manager_save_settings()
+        end
+        pcall(g.log_to_file, string.format("[gim] engrave save OK: page %d spot %s", sent.preset, sent.spot))
+    end
     local gim = ui.GetFrame(addon_name_lower .. "gim")
     if gim and gim:IsVisible() == 1 then
         local page = gim:GetUserIValue("PAGE")
@@ -19862,25 +21562,6 @@ function Goddess_icor_manager_on_engrave_saved()
         end
         Goddess_icor_manager_list_init(nil, nil, nil, page)
     end
-end
-
--- 새 클라의 "각인 저장": 게임 장비 관리 창의 각인 탭(main_tab 1)을 연다 / open the game's engrave tab
-function Goddess_icor_manager_open_engrave_tab()
-    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
-    if not goddess_equip_manager then
-        return
-    end
-    local was_open = goddess_equip_manager:IsVisible() == 1
-    if not was_open then
-        goddess_equip_manager:ShowWindow(1)
-    end
-    local main_tab = GET_CHILD_RECURSIVELY(goddess_equip_manager, "main_tab")
-    if main_tab then
-        AUTO_CAST(main_tab)
-        main_tab:SelectTab(1)
-    end
-    CLEAR_GODDESS_EQUIP_MANAGER(goddess_equip_manager)
-    TOGGLE_GODDESS_EQUIP_MANAGER_TAB(goddess_equip_manager, 1)
 end
 
 function Goddess_icor_manager_frame_init()
@@ -19915,6 +21596,10 @@ function Goddess_icor_manager_list_init(frame, ctrl, str, page)
     end
     Goddess_icor_manager_equip_gbox_init(gim)
     Goddess_icor_manager_list_gb_init(gim, page)
+    -- 새 클라: 저장 상자가 열려 있었으면 다시 띄운다(장비 상자를 다시 만들면서 지워졌다) / re-open the save panel
+    if g.gim_save and g.gim_save.open and Goddess_icor_manager_new_ui() then
+        Goddess_icor_manager_v2_save_draw(gim)
+    end
 end
 
 function Goddess_icor_manager_list_gb_init(gim, page)
@@ -20202,6 +21887,9 @@ function Goddess_icor_manager_list_close(frame)
         local gim_frame = ui.GetFrame(addon_name_lower .. "gim")
         if not gim_frame then
             return
+        end
+        if g.gim_save then
+            g.gim_save.open = false
         end
         local inv = ui.GetFrame("inventory")
         if inv then
@@ -20493,12 +22181,15 @@ function Goddess_icor_manager_swap_weapon_run(ctrl)
 end
 
 function Goddess_icor_manager_icor_save_open(parent, ctrl)
-    -- 새 클라: 우리 창 안의 저장 화면은 만들 수 없다(각인 탭의 상태가 클라 파일 local) → 게임의 각인 탭을 연다
-    -- new client: the in-list save panel cannot be built any more; open the game's engrave tab instead
+    -- 새 클라(v1.3.1, yomae_menu v1.1.5): 게임 창은 건드리지 않고 우리 창 안의 저장 상자를 연다/닫는다(Goddess_icor_manager_v2_save_*, 아래).
+    --   v1.3.0 은 게임의 각인 탭을 열었다
+    -- new client: toggle our own save panel inside the list window; the game's manager window is never touched
     if Goddess_icor_manager_new_ui() then
-        local ok, err = pcall(Goddess_icor_manager_open_engrave_tab)
-        if not ok then
-            g.log_to_file("[gim] engrave tab open FAILED: " .. tostring(err))
+        local gim = ui.GetFrame(addon_name_lower .. "gim")
+        if gim and g.gim_save and g.gim_save.open then
+            Goddess_icor_manager_v2_save_close()
+        elseif gim then
+            Goddess_icor_manager_v2_save_open(gim)
         end
         return
     end
@@ -20579,6 +22270,381 @@ function Goddess_icor_manager_icor_save_open(parent, ctrl)
     close_btn:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_list_close")
     current_icor_option_bg:SetMargin(0, 30, 145, 0)
     before_preset_option_bg:SetMargin(0, 210, 145, 0)
+end
+
+-- ===== 각인 저장 상자 v2 — 새 클라(nexus v1.3.1 ← yomae_menu v1.1.5, 2026-12-15 결정 "아이커 매니저 저장 화면 다시 만들기") =====
+-- 🔑 설계:
+--   · 우리 목록 창(gim)의 오른쪽 장비 상자(equip_bg) 안, 세트 고르기 줄 아래에 저장 상자(gim_save_gb, 485x506)를 띄운다.
+--     게임 장비 관리 창은 **열지도 · 크기를 바꾸지도 · 함수를 대체하지도 않는다** — v1.1.5 첫 빌드는 그 창을 1270x900 으로 키우고
+--     _GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC 를 통째로 대체했다(§N-3). 그 길은 쓰지 않는다
+--   · 고르기: ① 인벤토리의 아이커(목록을 누름) ② 부위(그 아이커가 갈 수 있는 곳만 켜짐) ③ 각인 번호 → "지금 저장된 각인" / "저장하면" 비교
+--   · [각인 저장] = 게임 확인 문구(TryRandomOptionPresetEngrave) → 예 → 상태를 다시 맞춰 본 뒤 게임과 같은 요청
+--     item.DialogTransaction("ICOR_PRESET_ENGRAVE_ICOR", {아이커}, "", {번호, (여신 아이커면) 부위}) — 새 클라 _GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC 와 같은 꼴
+--   · 저장 가능 판정 · 계승 아이커(StringArg3 "Inheritance/원래/목표")의 결과 계산은 새 클라의 파일 local
+--     GODDESS_MGR_ENGRAVE_CAN_SAVE · GODDESS_MGR_ENGRAVE_SAVE_RESULT 를 옮겼다(부를 수 없어서)
+--   · 성공(ON_SUCCESS_RANDOMOPTION_ENGRAVE_ICOR 훅, 원본 먼저 → Goddess_icor_manager_on_engrave_saved)에서 저장한 아이커 종류를
+--     icor_ids 에 적고(목록의 [540]상급 같은 표시) 목록을 다시 그린다. 응답이 5초 안에 없으면 다시 누를 수 있다
+-- save panel v2: our own panel inside the list window, the same server request the new client sends; the game window is untouched
+g.gim_save = g.gim_save or {}
+
+function Goddess_icor_manager_v2_save_open(gim)
+    local st = g.gim_save
+    st.open = true
+    if not st.preset then
+        local page = gim:GetUserIValue("PAGE")
+        st.preset = page == 2 and 6 or 1
+    end
+    Goddess_icor_manager_v2_save_draw(gim)
+end
+
+function Goddess_icor_manager_v2_save_close()
+    g.gim_save.open = false
+    local gim = ui.GetFrame(addon_name_lower .. "gim")
+    local equip_bg = gim and GET_CHILD(gim, "equip_bg")
+    if not equip_bg then
+        return
+    end
+    equip_bg:RemoveChild("gim_save_gb")
+    for i = 1, #g.gim_slot_list do
+        local equip = GET_CHILD(equip_bg, "equip" .. i)
+        if equip then
+            equip:ShowWindow(1)
+        end
+    end
+end
+
+-- 그 부위에 이 아이커를 저장할 수 있나(새 클라 GODDESS_MGR_ENGRAVE_CAN_SAVE 의 부위 부분) / can this icor go to that spot
+function Goddess_icor_manager_v2_spot_ok(obj, spot)
+    local weapon = spot == "RH" or spot == "LH" or spot == "RH_SUB" or spot == "LH_SUB"
+    if shared_item_goddess_icor.get_goddess_icor_grade(obj) > 0 then
+        return TryGetProp(obj, "StringArg2", "None") == (weapon and "Weapon" or "Armor")
+    end
+    local equipment = GetClass("Item", TryGetProp(obj, "InheritanceRandomItemName", "None"))
+    return string.upper(TryGetProp(equipment, "DefaultEqpSlot", "None")) == spot
+end
+
+-- 저장할 수 있는 아이커인가(부위 무관) / an icor that can be engraved at all
+function Goddess_icor_manager_v2_icor_ok(inv_item, obj)
+    if inv_item == nil or obj == nil or inv_item.isLockState == true then
+        return false
+    end
+    if TryGetProp(obj, "GroupName", "None") ~= "Icor" or GET_VAILD_RANDOM_OPTION_COUNT(obj) == 0 then
+        return false
+    end
+    return IS_ENABLE_TO_ENGARVE(obj, 0) == true
+end
+
+function Goddess_icor_manager_v2_limit()
+    local acc = GetMyAccountObj()
+    return acc and tonumber(GET_MAX_ENGARVE_SLOT_COUNT(acc)) or 0
+end
+
+-- 저장하면 그 칸이 무엇이 되는가(계승 아이커는 목표 줄만 바뀐다) / the engraved result, inheritance icors change one line
+function Goddess_icor_manager_v2_save_result(obj, current)
+    local option = GET_ITEM_RANDOMOPTION_DIC(obj)
+    local token = StringSplit(TryGetProp(obj, "StringArg3", "None"), "/")
+    if token[1] ~= "Inheritance" or current == nil or (current.Size or 0) < 4 then
+        return option
+    end
+    local source, goal = tonumber(token[2]), tonumber(token[3])
+    if not source or not goal then
+        return option
+    end
+    local result = {Size = goal}
+    for _, key in ipairs({"RandomOption_", "RandomOptionGroup_", "RandomOptionValue_"}) do
+        for i = 1, goal - 1 do
+            result[key .. i] = current[key .. i]
+        end
+        result[key .. goal] = option[key .. source]
+    end
+    return result
+end
+
+-- 옵션 표 → 비교용 문자열 / an option table as a comparable string
+function Goddess_icor_manager_v2_sig(dic)
+    if dic == nil then
+        return ""
+    end
+    local rows = {}
+    for i = 1, tonumber(dic.Size) or 0 do
+        local name = dic["RandomOption_" .. i]
+        if name ~= nil and name ~= "None" then
+            rows[#rows + 1] = tostring(name) .. "/" .. tostring(dic["RandomOptionGroup_" .. i]) .. "/" ..
+                                  tostring(dic["RandomOptionValue_" .. i])
+        end
+    end
+    return table.concat(rows, ";")
+end
+
+-- 지금 고른 것으로 계산 / evaluate the current choice
+--   돌려줌: inv_item, obj, current(저장된 각인), result(저장하면), why(못 하면 이유 문구 · 되면 nil)
+function Goddess_icor_manager_v2_save_eval()
+    local st = g.gim_save
+    local inv_item = st.guid and session.GetInvItemByGuid(st.guid) or nil
+    local obj = inv_item and GetIES(inv_item:GetObject()) or nil
+    if not Goddess_icor_manager_v2_icor_ok(inv_item, obj) then
+        st.guid = nil
+        inv_item, obj = nil, nil
+    end
+    local current = st.spot and st.preset and GET_ENGRAVED_OPTION_BY_INDEX_SPOT(GetMyEtcObject(), st.preset, st.spot) or nil
+    if not obj then
+        return nil, nil, current, nil, Indun_panel_entry_t("① 인벤토리의 아이커를 고르세요", "① インベントリのイコルを選んでください", "1) Pick an icor from the bag")
+    end
+    if not st.spot or not Goddess_icor_manager_v2_spot_ok(obj, st.spot) then
+        return inv_item, obj, current, nil, Indun_panel_entry_t("② 이 아이커를 저장할 부위를 고르세요", "② このイコルを保存する部位を選んでください", "2) Pick the slot for this icor")
+    end
+    if not st.preset or st.preset < 1 or st.preset > Goddess_icor_manager_v2_limit() then
+        return inv_item, obj, current, nil, Indun_panel_entry_t("③ 각인 번호를 고르세요", "③ 刻印番号を選んでください", "3) Pick an engrave page")
+    end
+    local result = Goddess_icor_manager_v2_save_result(obj, current)
+    if current ~= nil and COMPARE_ITEM_OPTION_TO_ENGRAVED_OPTION(result, current) then
+        return inv_item, obj, current, result, Indun_panel_entry_t("이미 같은 옵션이 저장돼 있습니다", "既に同じオプションが保存されています", "The same options are already saved")
+    end
+    return inv_item, obj, current, result, nil
+end
+
+-- 옵션 줄 그리기 / draw option lines
+function Goddess_icor_manager_v2_opt_lines(gb, prefix, x, y, dic, empty_text)
+    local n = 0
+    for i = 1, dic and (tonumber(dic.Size) or 0) or 0 do
+        local name = dic["RandomOption_" .. i]
+        if name ~= nil and name ~= "None" then
+            n = n + 1
+            local line = gb:CreateOrGetControl("richtext", prefix .. n, x, y + (n - 1) * 18, 236, 18)
+            AUTO_CAST(line)
+            line:SetText("{ol}{s13}" .. Goddess_icor_manager_color(tostring(dic["RandomOptionGroup_" .. i])) .. ClMsg(name) ..
+                             "{#FFFFFF} : " .. tostring(dic["RandomOptionValue_" .. i]))
+            line:AdjustFontSizeByWidth(232)
+            line:EnableHitTest(0)
+        end
+    end
+    if n == 0 then
+        local line = gb:CreateOrGetControl("richtext", prefix .. 1, x, y, 236, 18)
+        AUTO_CAST(line)
+        line:SetText("{ol}{s13}{#888888}" .. empty_text)
+        line:EnableHitTest(0)
+    end
+end
+
+function Goddess_icor_manager_v2_save_draw(gim)
+    gim = gim or ui.GetFrame(addon_name_lower .. "gim")
+    local equip_bg = gim and GET_CHILD(gim, "equip_bg")
+    if not equip_bg then
+        return
+    end
+    local st = g.gim_save
+    for i = 1, #g.gim_slot_list do
+        local equip = GET_CHILD(equip_bg, "equip" .. i)
+        if equip then
+            equip:ShowWindow(0)
+        end
+    end
+    local gb = equip_bg:CreateOrGetControl("groupbox", "gim_save_gb", 0, 72, 485, 506)
+    AUTO_CAST(gb)
+    gb:SetSkinName("bg")
+    gb:RemoveAllChild()
+    local function text(name, x, y, w, h, s)
+        local t = gb:CreateOrGetControl("richtext", name, x, y, w, h)
+        AUTO_CAST(t)
+        t:SetText("{ol}" .. s)
+        t:EnableHitTest(0)
+        return t
+    end
+    text("title", 8, 4, 300, 22, "{s16}{#FFD900}" .. Indun_panel_entry_t("각인 저장", "刻印保存", "Engrave save"))
+    local back = gb:CreateOrGetControl("button", "back", 395, 2, 82, 24)
+    AUTO_CAST(back)
+    back:SetSkinName("test_gray_button")
+    back:SetText("{ol}{s13}" .. Indun_panel_entry_t("닫기", "閉じる", "Close"))
+    back:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_v2_save_close")
+    -- ① 인벤토리의 아이커 / icors in the bag
+    text("label1", 8, 28, 460, 18, "{s13}" .. Indun_panel_entry_t("① 인벤토리의 아이커 (누르면 고름)", "① インベントリのイコル (押して選択)", "1) Icors in the bag (click to pick)"))
+    local list = gb:CreateOrGetControl("groupbox", "icor_list", 8, 46, 469, 142)
+    AUTO_CAST(list)
+    list:SetSkinName("blackbox_op_50")
+    list:RemoveAllChild()
+    local inv_list = session.GetInvItemList()
+    local guid_list = inv_list:GetGuidList()
+    local row = 0
+    for i = 0, guid_list:Count() - 1 do
+        local guid = guid_list:Get(i)
+        local inv_item = inv_list:GetItemByGuid(guid)
+        local obj = inv_item and GetIES(inv_item:GetObject()) or nil
+        if Goddess_icor_manager_v2_icor_ok(inv_item, obj) then
+            local y = row * 35
+            local icon = list:CreateOrGetControl("picture", "icon" .. row, 4, y + 2, 30, 30)
+            AUTO_CAST(icon)
+            icon:SetImage(TryGetProp(obj, "Icon", "None"))
+            icon:SetEnableStretch(1)
+            icon:EnableHitTest(0)
+            local btn = list:CreateOrGetControl("button", "pick" .. row, 38, y + 2, 404, 30)
+            AUTO_CAST(btn)
+            local picked = st.guid == guid
+            btn:SetSkinName(picked and "test_pvp_btn" or "test_gray_button")
+            btn:SetText("{ol}{s13}" .. (picked and "{#FFD900}" or "") .. dic.getTranslatedStr(TryGetProp(obj, "Name", "")))
+            btn:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_v2_pick_icor")
+            btn:SetEventScriptArgString(ui.LBUTTONUP, guid)
+            local tips = {}
+            local odic = GET_ITEM_RANDOMOPTION_DIC(obj)
+            for k = 1, odic and odic.Size or 0 do
+                tips[#tips + 1] = Goddess_icor_manager_color(tostring(odic["RandomOptionGroup_" .. k])) ..
+                                      ClMsg(tostring(odic["RandomOption_" .. k])) .. "{#FFFFFF} : " .. tostring(odic["RandomOptionValue_" .. k])
+            end
+            btn:SetTextTooltip("{ol}" .. table.concat(tips, "{nl}"))
+            row = row + 1
+        end
+    end
+    if row == 0 then
+        local none = list:CreateOrGetControl("richtext", "none", 8, 8, 440, 20)
+        AUTO_CAST(none)
+        none:SetText("{ol}{s13}{#888888}" .. Indun_panel_entry_t("저장할 수 있는 아이커가 인벤토리에 없습니다", "保存できるイコルがインベントリにありません",
+            "No engravable icor in the bag"))
+        none:EnableHitTest(0)
+    end
+    local inv_item, obj, current, result, why = Goddess_icor_manager_v2_save_eval()
+    -- ② 부위 / slot
+    text("label2", 8, 192, 460, 18, "{s13}" .. Indun_panel_entry_t("② 부위", "② 部位", "2) Slot"))
+    for k, slot_info in ipairs(g.gim_slot_list) do
+        local spot = slot_info.slot_name
+        local col, r = (k - 1) % 4, math.floor((k - 1) / 4)
+        local btn = gb:CreateOrGetControl("button", "spot_" .. spot, 8 + col * 118, 210 + r * 26, 114, 24)
+        AUTO_CAST(btn)
+        local on = st.spot == spot
+        btn:SetSkinName(on and "test_pvp_btn" or "test_gray_button")
+        btn:SetText("{ol}{s13}" .. (on and "{#FFD900}" or "") .. ClMsg(slot_info.clmsg))
+        btn:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_v2_pick_spot")
+        btn:SetEventScriptArgString(ui.LBUTTONUP, spot)
+        if obj and not Goddess_icor_manager_v2_spot_ok(obj, spot) then
+            btn:SetEnable(0)
+        end
+    end
+    -- ③ 각인 번호 / engrave page
+    text("label3", 8, 264, 460, 18, "{s13}" .. Indun_panel_entry_t("③ 각인 번호", "③ 刻印番号", "3) Engrave page"))
+    local limit = Goddess_icor_manager_v2_limit()
+    local per = math.max(1, math.min(10, limit))
+    local w = math.floor((469 - (per - 1) * 3) / per)
+    for p = 1, limit do
+        local col = (p - 1) % per
+        local btn = gb:CreateOrGetControl("button", "page_" .. p, 8 + col * (w + 3), 282 + math.floor((p - 1) / per) * 26, w, 24)
+        AUTO_CAST(btn)
+        local on = st.preset == p
+        btn:SetSkinName(on and "test_pvp_btn" or "test_gray_button")
+        btn:SetText("{ol}{s13}" .. (on and "{#FFD900}" or "") .. p)
+        btn:SetTextTooltip("{ol}" .. tostring(Goddess_icor_manager_get_pagename(p) or p))
+        btn:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_v2_pick_preset")
+        btn:SetEventScriptArgNumber(ui.LBUTTONUP, p)
+    end
+    -- 비교 / compare
+    local cmp_y = limit > 10 and 338 or 312
+    text("cur_label", 8, cmp_y, 236, 18, "{s13}{#BBBBBB}" .. Indun_panel_entry_t("지금 저장된 각인", "今保存されている刻印", "Saved now"))
+    text("new_label", 245, cmp_y, 236, 18, "{s13}{#66CCFF}" .. Indun_panel_entry_t("저장하면", "保存すると", "After saving"))
+    Goddess_icor_manager_v2_opt_lines(gb, "cur_line", 8, cmp_y + 20, current, Indun_panel_entry_t("비어 있음", "空き", "empty"))
+    Goddess_icor_manager_v2_opt_lines(gb, "new_line", 245, cmp_y + 20, result, "-")
+    local busy = st.sent ~= nil and imcTime.GetAppTime() - (st.sent.at or 0) < 5
+    if busy then
+        why = Indun_panel_entry_t("저장 요청을 보냈습니다 - 응답을 기다리는 중", "保存リクエスト送信済み - 応答待ち", "Save sent - waiting for the server")
+    end
+    text("hint", 8, 446, 469, 18, "{s13}" .. (why and ("{#FF9933}" .. why) or ("{#66CC66}" ..
+        Indun_panel_entry_t("저장할 수 있습니다", "保存できます", "Ready to save"))))
+    local save = gb:CreateOrGetControl("button", "save", 152, 468, 180, 34)
+    AUTO_CAST(save)
+    save:SetSkinName("test_pvp_btn")
+    save:SetText("{ol}{s15}" .. Indun_panel_entry_t("각인 저장", "刻印保存", "Save engrave"))
+    save:SetEventScript(ui.LBUTTONUP, "Goddess_icor_manager_v2_save_ask")
+    save:SetEnable((why == nil and not busy) and 1 or 0)
+end
+
+function Goddess_icor_manager_v2_pick_icor(frame, ctrl, guid, num)
+    local st = g.gim_save
+    st.guid = guid
+    local inv_item = session.GetInvItemByGuid(guid)
+    local obj = inv_item and GetIES(inv_item:GetObject()) or nil
+    -- 고른 부위에 못 가는 아이커면 갈 수 있는 첫 부위로 / move to the first slot this icor can go to
+    if obj and (not st.spot or not Goddess_icor_manager_v2_spot_ok(obj, st.spot)) then
+        st.spot = nil
+        for _, slot_info in ipairs(g.gim_slot_list) do
+            if Goddess_icor_manager_v2_spot_ok(obj, slot_info.slot_name) then
+                st.spot = slot_info.slot_name
+                break
+            end
+        end
+    end
+    Goddess_icor_manager_v2_save_draw()
+end
+
+function Goddess_icor_manager_v2_pick_spot(frame, ctrl, spot, num)
+    g.gim_save.spot = spot
+    Goddess_icor_manager_v2_save_draw()
+end
+
+function Goddess_icor_manager_v2_pick_preset(frame, ctrl, str, num)
+    g.gim_save.preset = tonumber(num)
+    Goddess_icor_manager_v2_save_draw()
+end
+
+function Goddess_icor_manager_v2_save_ask()
+    local st = g.gim_save
+    local inv_item, obj, current, result, why = Goddess_icor_manager_v2_save_eval()
+    if why then
+        ui.SysMsg("{ol}[GIM] " .. why)
+        return
+    end
+    -- 예를 누를 때까지 바뀌었는지 볼 수 있게 지금 상태를 적어 둔다(새 클라의 confirmSave 와 같은 뜻)
+    -- remember the state so the yes handler can see whether anything changed meanwhile
+    st.req = {
+        guid = st.guid,
+        spot = st.spot,
+        preset = st.preset,
+        before = Goddess_icor_manager_v2_sig(current),
+        source = Goddess_icor_manager_v2_sig(GET_ITEM_RANDOMOPTION_DIC(obj))
+    }
+    local msg = ClMsg("TryRandomOptionPresetEngrave") .. "{nl} {nl}" .. dic.getTranslatedStr(TryGetProp(obj, "Name", "")) ..
+                    " → " .. tostring(Goddess_icor_manager_get_pagename(st.preset) or st.preset) .. " / " .. ClMsg(
+            (function()
+                for _, s in ipairs(g.gim_slot_list) do
+                    if s.slot_name == st.spot then
+                        return s.clmsg
+                    end
+                end
+                return st.spot
+            end)())
+    ui.MsgBox(msg, "Goddess_icor_manager_v2_save_exec()", "None")
+end
+
+function Goddess_icor_manager_v2_save_exec()
+    local st = g.gim_save
+    local req = st.req
+    st.req = nil
+    if not req then
+        return
+    end
+    if st.sent and imcTime.GetAppTime() - (st.sent.at or 0) < 5 then
+        return -- 두 번 보내지 않는다 / never send twice
+    end
+    local inv_item, obj, current, result, why = Goddess_icor_manager_v2_save_eval()
+    if why or req.guid ~= st.guid or req.spot ~= st.spot or req.preset ~= st.preset or
+        req.before ~= Goddess_icor_manager_v2_sig(current) or req.source ~= Goddess_icor_manager_v2_sig(GET_ITEM_RANDOMOPTION_DIC(obj)) then
+        ui.SysMsg(Indun_panel_entry_t("{ol}[GIM] 고른 아이커나 각인이 바뀌었습니다 - 다시 확인하세요", "{ol}[GIM] 選んだイコルか刻印が変わりました - 再確認してください",
+            "{ol}[GIM] The icor or the engrave changed - check again"))
+        Goddess_icor_manager_v2_save_draw()
+        return
+    end
+    local args = NewStringList()
+    args:Add(tostring(req.preset))
+    if shared_item_goddess_icor.get_goddess_icor_grade(obj) > 0 then
+        args:Add(req.spot)
+    end
+    session.ResetItemList()
+    session.AddItemID(req.guid, 1)
+    st.sent = {
+        guid = req.guid,
+        spot = req.spot,
+        preset = req.preset,
+        cls_id = obj.ClassID,
+        at = imcTime.GetAppTime()
+    }
+    pcall(g.log_to_file, string.format("[gim] engrave save sent: page %d spot %s icor %d", req.preset, req.spot, obj.ClassID))
+    item.DialogTransaction("ICOR_PRESET_ENGRAVE_ICOR", session.GetItemIDList(), "", args)
+    Goddess_icor_manager_v2_save_draw()
 end
 
 function Goddess_icor_manager_save_setname(inputstring, ctrl, str, ctrl_key)
@@ -23032,132 +25098,341 @@ end
 -- sub_slotset ここまで
 
 -- muteki ここから
+-- 🔑 v1.3.1: 이 구역을 yomae_menu(v1.0.29 다시 짬 · v1.0.31 버프 번호, 점검 2026-12-10)의 것으로 바꿨다. norisan 원본과
+--    **설정창 코드가 갈라졌다** — 원본 업데이트를 가져올 때는 런타임 쪽(Muteki_BUFF_ON_MSG ~ Muteki_get_remaining_time)만 대조한다.
+--    저장 파일(muteki.json)은 형식 그대로, 읽을 때 Muteki_normalize_settings 가 한 번 다듬는다
+-- replaced with the yomae_menu rework in v1.3.1; the settings window no longer matches upstream, only the runtime half does
+g.muteki_default_color = "FFCCCC22"
+-- 색 견본 10개. 새 버프는 이 순서로 돌아가며 받는다(etc.color_idx)
+-- ten swatches; a new buff takes the next one in turn
+g.muteki_colors = {'FFFFFF00', -- [1] 黄色
+'FFFFD700', -- [2] ゴールド
+'FFFF4500', -- [3] オレンジ
+'FF00FF00', -- [4] ライムグリーン
+'FF008000', -- [5] 緑
+'FF00BFFF', -- [6] スカイブルー
+'FF0000FF', -- [7] 青
+'FF800080', -- [8] 紫
+"FFFF1493", -- [9] ピンク
+"FFFF0000" -- [10] 赤
+}
+-- 설정창 치수. 🔴 최상위 local 을 늘리지 않으려고 g 에 둔다(파일당 200개 상한)
+-- window metrics live on g: this file is close to the 200 top-level local limit
+g.muteki_ui = {
+    w = 600, -- 창 폭
+    pad = 20, -- 창 좌우 안쪽 여백(테마 §0-b)
+    title_line_y = 48, -- 제목 구분선
+    row_w = 536, -- 줄 폭 = 상자 560 - 왼쪽 6 - 스크롤바 18
+    row_h = 34, -- 접힌 줄
+    row_open_h = 178, -- 펼친 줄(고급 5줄)
+    cur_step = 36, -- "지금 걸려 있는 버프" 아이콘 간격
+    cur_cols = 14, -- 한 줄에 놓는 아이콘 수
+    list_max = 200 -- 검색 결과 상한
+}
 g.muteki_trans_tbl = {
     etc = {
-        buff_time = '{#000000}Hide until Buff duration (sec){/}',
-        position_mode = '{#000000}Toggle Mode{/}',
-        mode_desc = "{ol}ON: Follow Mode{nl}OFF: Fixed Mode",
-        frame_lock = '{#000000}Frame Lock{/}',
-        layer_lv = '{#000000}Layer Level{/}',
-        layer_notice = 'MUTEKI Changed frame layer to %d',
-        icon_mode = '{#000000}Display in icon mode{/}',
-        color_tone = '{#FFFFFF}{ol}Current Color{/}',
+        title = "Remaining time display",
+        hide_label = "Hide buffs with more than this many seconds left",
         hide_sec = 'MUTEKI Hide gauge with remaining time more than %d seconds',
-        not_notify = "{#000000}Hidden for this character{/}",
-        pt_chat = "{#000000}Notify buffs via PT chat{/}",
-        function_notice = "{#FFFFFF}{ol}Register by leftclick on the buff slot{nl}in the upper left corner of the screen{/}",
-        icon_rotate = "{#000000}Rotate icon{/}",
-        with_effect = "{#000000}With effect{/}",
-        nico_chat = "{#000000}Nico Chat Display{/}",
-        delete_notice = "{#FFFFFF}{ol}Right-click the icon to unregister{/}",
-        color_notice = "{#FFFFFF}{ol}The first two characters are for shade/density (AA = Light - FF = Dark)" ..
-            "{nl}The following six characters are the hexadecimal color code.{/}",
-        count_display = "{#000000}Display Buff Stacks{/}",
-        end_sound = "{#000000}Buff End Sound{/}",
+        layer_lv = "Layer level",
+        layer_notice = 'MUTEKI Changed frame layer to %d',
+        trace_check = "Follow my character",
+        trace_tip = "{ol}ON: the gauges follow your character{nl}OFF: they stay where you put them",
+        pos_btn = "Set position",
+        pos_btn_done = "Save position",
+        pos_tip = "{ol}Shows sample gauges on screen.{nl}Drag them where you want, then press again to save.{nl}(Turns off following)",
+        pos_start = "MUTEKI Drag the sample gauges, then press [Done]",
+        pos_saved = "MUTEKI Position saved",
+        pos_done = "Done",
+        sample = "Sample",
+        need_on = "MUTEKI Turn the feature on in the nexus list (Ctrl + `) first",
+        adv_open = "Advanced +",
+        adv_close = "Advanced -",
+        icon_rotate = "Keep icons spinning (icon style)",
+        cur_label = "Buffs on you now {#AAAAAA}- click an icon to register / unregister",
+        cur_tip_add = "Click to register",
+        cur_tip_del = "Registered - click to unregister",
+        cur_none = "{#AAAAAA}No buffs on you right now",
+        list_label = "Registered buffs (%d)",
+        search_btn = "Find by name",
+        foot_hint = "{#AAAAAA}{s13}Left-clicking an icon in the game's buff bar registers it too",
+        empty_hint = "{#DDDDDD}Nothing registered yet.{nl} {nl}Click an icon under 'Buffs on you now' above,{nl}or use 'Find by name'.{nl}Left-clicking an icon in the game's buff bar works too.",
+        empty_notice = "MUTEKI No buff is registered. Open its settings (gear button) in the nexus list, or left-click an icon in the buff bar",
+        mode_gauge = "Gauge",
+        mode_icon = "Icon",
+        mode_tip = "{ol}Click to switch between a gauge bar and an icon",
+        row_adv_open = "More +",
+        row_adv_close = "More -",
+        row_adv_tip = "{ol}Alerts, stacks, hide per character, skill link",
+        del_tip = "{ol}Unregister",
+        del_check = "Remove %s from MUTEKI?{nl}Its alerts, color and skill link are deleted too",
+        gone_buff = "(missing buff) ID %s",
+        not_notify = "Hide on this character",
+        pt_chat = "Party chat on start / end",
+        pt_chat_tip = "{ol}Sends '/p <buff name> start' and '... end' to party chat",
+        nico_chat = "Scrolling text on start / end",
+        nico_tip = "{ol}Text that flies across the screen (only you see it)",
+        with_effect = "Effect when it starts",
+        end_sound = "Sound when it ends",
+        count_display = "Show stacks",
+        count_tip = "{ol}Shows the stack count; effect and sound at max stacks",
+        skill_text = "Linked skill ID",
+        skill_find = "Find",
+        time_text = "Duration (sec)",
+        skill_notice = "{ol}For debuffs on enemies and buffs whose time the client does not report:{nl}using this skill from the quickslot starts a timer of this many seconds.{nl}Both the skill and the duration are needed",
+        all_chars = "Apply to all characters",
+        all_tip = "{ol}ON: the linked skill and duration are shared by every character{nl}that has no value of its own.{nl}OFF: this character keeps its own value",
+        color_code = "Color code",
+        color_notice = "{ol}The first two characters are for shade/density (AA = Light - FF = Dark)" ..
+            "{nl}The following six characters are the hexadecimal color code.{nl}Press Enter to apply",
+        color_tip = "{ol}Gauge color",
         add_check = 'Add %s to MUTEKI?',
         add_buff = 'MUTEKI Added %s in settings',
+        already = 'MUTEKI %s is already registered',
         delete_buff = 'MUTEKI Removed %s in settings',
-        add_new = '{#FFFFFF}{ol}Add Buff',
-        add_buffid = "{#FFFFFF}{ol}Add by Buff ID{/}",
-        lock_notice = "{#FFFFFF}{ol}Follow Mode is always locked",
-        debuff_time = "{#000000}Manual DeBuff Duration",
-        debuff_notice = "{#FFFFFF}{ol}Adjustment is required{nl}based on each character's skill level",
-        debuff_manage_set = "{#FFFFFF}{ol}Set duration to %s seconds",
-        auto_time = "{#FFFFFF}{ol}Turning ON automatically retrieves the debuff duration{nl}Note: This may not work correctly with some debuffs{nl}In that case, please turn it OFF and enter the value manually",
-        buff_time_cid = "{#000000}Manual Buff Duration",
-        buff_notice_cid = "{#FFFFFF}{ol}Manually input the duration for some buffs, such as magic circles{nl}whose time cannot be automatically retrieved{nl}Note: Values may vary depending on skill level and other factors",
-        skill_text = "{#000000}Skill ID",
-        skill_notice = "{#FFFFFF}{ol}If the duration is entered{nl}linking a buff to a skill enables time measurement",
-        skill_set = "{#FFFFFF}{ol}Linked to %s skill",
-        add_new_skill = '{#FFFFFF}{ol}Add Skill'
+        time_set = "MUTEKI Set duration to %s seconds",
+        skill_set = "MUTEKI Linked to %s skill",
+        skill_bad = "MUTEKI No skill with that ID",
+        search_hint = "{#DDDDDD}Type 2 or more characters of the name{nl}(or the exact ID), then press Enter",
+        search_none = "{#DDDDDD}No match",
+        search_more = "{#AAAAAA}Only the first %d are shown - type more to narrow it down",
+        add = "Add",
+        added = "Added",
+        buff_list_title = "Find a buff",
+        skill_list_title = "Find a skill"
     },
     Japanese = {
-        buff_time = '{#000000}指定されたバフの残り時間まで非表示(秒){/}',
-        position_mode = '{#000000}モード切替{/}',
-        mode_desc = "{ol}ON: 追従モード{nl}OFF: 固定モード",
-        frame_lock = '{#000000}フレームロック{/}',
-        layer_lv = '{#000000}レイヤーレベル{/}',
-        layer_notice = 'MUTEKI フレームレイヤーを %d に変更しました',
-        icon_mode = '{#000000}アイコンモードで表示{/}',
-        color_tone = '{#FFFFFF}{ol}現在の色{/}',
+        title = "残り時間表示 設定",
+        hide_label = "この秒数より多く残っているバフは非表示",
         hide_sec = 'MUTEKI %d 秒以上のバフは非表示になります',
-        not_notify = "{#000000}このキャラクターでは非表示{/}",
-        pt_chat = "{#000000}バフをPTチャットでお知らせ{/}",
-        function_notice = "{#FFFFFF}{ol}画面左上バフスロットを{nl}左クリックでも登録出来ます{/}",
-        icon_rotate = "{#000000}アイコン回転{/}",
-        with_effect = "{#000000}エフェクト付与{/}",
-        nico_chat = "{#000000}ニコチャット表示{/}",
-        delete_notice = "{#FFFFFF}{ol}アイコン右クリックで登録解除します{/}",
-        color_notice = "{#FFFFFF}{ol}先頭2文字は濃淡 (AA=薄い～FF=濃い)" ..
-            "{nl}続く6文字は16進数のカラーコード{/}",
-        count_display = "{#000000}バフ重複を表示{/}",
-        end_sound = "{#000000}バフ終了時に音でお知らせ{/}",
+        layer_lv = "レイヤーレベル",
+        layer_notice = 'MUTEKI フレームレイヤーを %d に変更しました',
+        trace_check = "キャラクターに追従",
+        trace_tip = "{ol}ON: ゲージがキャラクターについてきます{nl}OFF: 決めた位置に固定します",
+        pos_btn = "位置を決める",
+        pos_btn_done = "位置を保存",
+        pos_tip = "{ol}見本のゲージを画面に出します。{nl}ドラッグして置きたい場所に移し、もう一度押すと保存します。{nl}(追従はOFFになります)",
+        pos_start = "MUTEKI 見本のゲージをドラッグして [完了] を押してください",
+        pos_saved = "MUTEKI 位置を保存しました",
+        pos_done = "完了",
+        sample = "見本",
+        need_on = "MUTEKI 先に nexus 一覧(Ctrl + `)で機能をONにしてください",
+        adv_open = "詳細設定 +",
+        adv_close = "詳細設定 -",
+        icon_rotate = "アイコンを回転させる (アイコン表示)",
+        cur_label = "今かかっているバフ {#AAAAAA}- アイコンを押すと登録 / 解除",
+        cur_tip_add = "押すと登録",
+        cur_tip_del = "登録済み - 押すと解除",
+        cur_none = "{#AAAAAA}今かかっているバフはありません",
+        list_label = "登録したバフ (%d)",
+        search_btn = "名前で探して追加",
+        foot_hint = "{#AAAAAA}{s13}ゲームのバフ欄のアイコンを左クリックしても登録できます",
+        empty_hint = "{#DDDDDD}登録したバフがありません。{nl} {nl}上の「今かかっているバフ」のアイコンを押すか、{nl}「名前で探して追加」を使ってください。{nl}ゲームのバフ欄のアイコンを左クリックしても登録できます。",
+        empty_notice = "MUTEKI 登録したバフがありません。nexus 一覧の設定(歯車)ボタンを開くか、バフ欄のアイコンを左クリックしてください",
+        mode_gauge = "ゲージ",
+        mode_icon = "アイコン",
+        mode_tip = "{ol}押すとゲージ表示とアイコン表示を切り替えます",
+        row_adv_open = "詳細 +",
+        row_adv_close = "詳細 -",
+        row_adv_tip = "{ol}お知らせ・重複表示・キャラクター別非表示・スキル連動",
+        del_tip = "{ol}登録解除",
+        del_check = "MUTEKIから %s を削除しますか？{nl}お知らせ・色・スキル連動の設定も消えます",
+        gone_buff = "(存在しないバフ) ID %s",
+        not_notify = "このキャラクターでは非表示",
+        pt_chat = "PTチャットで開始/終了をお知らせ",
+        pt_chat_tip = "{ol}PTチャットに「/p <バフ名> start」「… end」を送ります",
+        nico_chat = "画面を流れる文字でお知らせ",
+        nico_tip = "{ol}画面を横切る文字です(自分にだけ見えます)",
+        with_effect = "開始時にエフェクト",
+        end_sound = "終了時に音でお知らせ",
+        count_display = "重複数を表示",
+        count_tip = "{ol}重複数を表示し、最大重複でエフェクトと音を出します",
+        skill_text = "連動スキルID",
+        skill_find = "探す",
+        time_text = "継続時間(秒)",
+        skill_notice = "{ol}敵にかけるデバフや、時間が取得できないバフ用です。{nl}このスキルをクイックスロットから使うと、この秒数のタイマーを始めます。{nl}スキルと継続時間の両方が必要です",
+        all_chars = "全キャラクターに適用",
+        all_tip = "{ol}ON: 連動スキルと継続時間を、自分の値を持たない{nl}すべてのキャラクターで共有します。{nl}OFF: このキャラクターだけの値にします",
+        color_code = "カラーコード",
+        color_notice = "{ol}先頭2文字は濃淡 (AA=薄い～FF=濃い)" ..
+            "{nl}続く6文字は16進数のカラーコード{nl}Enterで適用",
+        color_tip = "{ol}ゲージの色",
         add_check = 'MUTEKIに%sを追加しますか？',
         add_buff = 'MUTEKIに%sを追加しました.',
+        already = 'MUTEKI %s は登録済みです',
         delete_buff = "MUTEKIから %s を削除しました.",
-        add_new = '{#FFFFFF}{ol}バフ追加',
-        add_buffid = "{#FFFFFF}{ol}バフIDで直接追加{/}",
-        lock_notice = "{#FFFFFF}{ol}追従モードでは常にロックされます",
-        debuff_time = "{#000000}デバフ継続時間を入力",
-        debuff_notice = "{#FFFFFF}{ol}キャラクター毎のスキルレベルなどで調整必要です",
-        debuff_manage_set = "{#FFFFFF}{ol}継続時間を %s 秒で設定しました",
-        auto_time = "{#FFFFFF}{ol}ONにするとデバフ継続時間を自動取得します{nl}一部のデバフでは機能しない場合があります{nl}その際はOFFにして手動で入力してください",
-        buff_time_cid = "{#000000}バフ継続時間を手動入力",
-        buff_notice_cid = "{#FFFFFF}{ol}魔法陣など一部の時間取得出来ないバフの継続時間を手動入力します{nl}値はスキルレベルなどで異なる場合があります",
-        skill_text = "{#000000}スキルID",
-        skill_notice = "{#FFFFFF}{ol}継続時間を入力した場合{nl}バフとスキルを紐づけることで時間計測が可能になります",
-        skill_set = "{#FFFFFF}{ol}%s スキルと紐づけました",
-        add_new_skill = '{#FFFFFF}{ol}スキル追加'
+        time_set = "MUTEKI 継続時間を %s 秒で設定しました",
+        skill_set = "MUTEKI %s スキルと紐づけました",
+        skill_bad = "MUTEKI そのIDのスキルはありません",
+        search_hint = "{#DDDDDD}名前を2文字以上(または正確なID)入力して{nl}Enterを押してください",
+        search_none = "{#DDDDDD}見つかりません",
+        search_more = "{#AAAAAA}先頭の %d 件だけ表示しています - もう少し入力して絞ってください",
+        add = "追加",
+        added = "登録済",
+        buff_list_title = "バフを探す",
+        skill_list_title = "スキルを探す"
     },
     kr = {
-        buff_time = "{#000000}지정된 버프 잔여 시간까지 숨기기 (초){/}",
-        position_mode = "{#000000}모드 전환{/}",
-        mode_desc = "{ol}ON: 추종 모드{nl}OFF: 고정 모드",
-        frame_lock = "{#000000}프레임 잠금{/}",
-        layer_lv = "{#000000}레이어 레벨{/}",
+        title = "남은 시간 표시 설정",
+        hide_label = "초 넘게 남은 버프는 숨김",
+        hide_sec = "MUTEKI - %d초 넘게 남은 버프는 표시하지 않습니다.",
+        layer_lv = "레이어 레벨",
         layer_notice = 'MUTEKI 프레임 레이어를 %d 로 변경했습니다',
-        icon_mode = "{#000000}아이콘 모드로 표시{/}",
-        color_tone = "{#FFFFFF}{ol}현재 색상{/}",
-        hide_sec = "MUTEKI - %d초 이상 남은 버프는 표시하지 않습니다.",
-        not_notify = "{#000000}이 캐릭터에서는 숨김{/}",
-        pt_chat = "{#000000}PT 채팅으로 버프를 알려드립니다{/}",
-        function_notice = "{#FFFFFF}{ol}화면 왼쪽 상단의 버프 슬롯을{nl}왼쪽 클릭으로도 등록할 수 있습니다{/}",
-        icon_rotate = "{#000000}아이콘 회전{/}",
-        with_effect = "{#000000}효과 적용{/}",
-        nico_chat = "{#000000}니코 채팅 표시{/}",
-        delete_notice = "{#FFFFFF}{ol}아이콘을 마우스 오른쪽 버튼으로 클릭하여 등록 해제{/}",
-        color_notice = "{#FFFFFF}{ol}앞의 두 문자는 농도를 나타냅니다 (AA = 옅음 - FF = 진함)" ..
-            "{nl}이어지는 6개의 문자는 16진수 컬러 코드입니다{/}",
-        count_display = "{#000000}버프 중첩 표시{/}",
-        end_sound = "{#000000}버프 종료 시 소리로 알림{/}",
-        add_check = 'MUTEKI - 에 %s를 추가하시겠습니까?',
+        trace_check = "캐릭터 따라다니기",
+        trace_tip = "{ol}켜면 게이지가 캐릭터를 따라다닙니다{nl}끄면 정한 자리에 고정됩니다",
+        pos_btn = "위치 잡기",
+        pos_btn_done = "위치 저장",
+        pos_tip = "{ol}예시 게이지를 화면에 띄웁니다.{nl}끌어서 원하는 곳에 놓고 한 번 더 누르면 저장됩니다.{nl}(캐릭터 따라다니기는 꺼집니다)",
+        pos_start = "MUTEKI - 예시 게이지를 끌어 옮긴 뒤 [완료] 를 누르세요",
+        pos_saved = "MUTEKI - 위치를 저장했습니다",
+        pos_done = "완료",
+        sample = "예시",
+        need_on = "MUTEKI - 먼저 nexus 목록(Ctrl + `)에서 기능을 켜세요",
+        adv_open = "고급 설정 +",
+        adv_close = "고급 설정 -",
+        icon_rotate = "아이콘을 계속 회전 (아이콘 모양일 때)",
+        cur_label = "지금 걸려 있는 버프 {#AAAAAA}- 아이콘을 누르면 등록 / 해제",
+        cur_tip_add = "누르면 등록",
+        cur_tip_del = "등록됨 - 누르면 해제",
+        cur_none = "{#AAAAAA}지금 걸려 있는 버프가 없습니다",
+        list_label = "등록한 버프 (%d)",
+        search_btn = "이름으로 찾아 추가",
+        foot_hint = "{#AAAAAA}{s13}게임 버프창의 아이콘을 좌클릭해도 등록됩니다",
+        empty_hint = "{#DDDDDD}등록한 버프가 없습니다.{nl} {nl}위 '지금 걸려 있는 버프' 의 아이콘을 누르거나{nl}'이름으로 찾아 추가' 를 쓰세요.{nl}게임 버프창의 아이콘을 좌클릭해도 등록됩니다.",
+        empty_notice = "MUTEKI - 등록한 버프가 없습니다. nexus 목록의 설정(톱니) 버튼을 열거나 버프창의 아이콘을 좌클릭하면 등록됩니다",
+        mode_gauge = "게이지",
+        mode_icon = "아이콘",
+        mode_tip = "{ol}누르면 게이지 막대 ↔ 아이콘으로 바꿉니다",
+        row_adv_open = "고급 +",
+        row_adv_close = "고급 -",
+        row_adv_tip = "{ol}알림 · 중첩 표시 · 캐릭터별 숨김 · 스킬 연동",
+        del_tip = "{ol}등록 해제",
+        del_check = "MUTEKI 에서 %s 을(를) 지울까요?{nl}알림 · 색 · 스킬 연동 설정도 같이 지워집니다",
+        gone_buff = "(없어진 버프) ID %s",
+        not_notify = "이 캐릭터에서는 숨김",
+        pt_chat = "파티 채팅에 시작/종료 알림",
+        pt_chat_tip = "{ol}파티 채팅에 '/p <버프 이름> start', '… end' 를 보냅니다",
+        nico_chat = "화면에 흐르는 글자로 알림",
+        nico_tip = "{ol}화면을 가로질러 지나가는 글자입니다(나에게만 보입니다)",
+        with_effect = "시작할 때 이펙트",
+        end_sound = "끝날 때 효과음",
+        count_display = "중첩 수 표시",
+        count_tip = "{ol}중첩 수를 보여주고, 최대 중첩이 되면 이펙트와 효과음을 냅니다",
+        skill_text = "연동 스킬 ID",
+        skill_find = "찾기",
+        time_text = "지속 시간(초)",
+        skill_notice = "{ol}적에게 거는 디버프나 시간을 알 수 없는 버프(마법진 등)용입니다.{nl}이 스킬을 퀵슬롯에서 쓰면 여기 적은 초만큼 타이머를 시작합니다.{nl}스킬과 지속 시간을 둘 다 넣어야 합니다",
+        all_chars = "모든 캐릭터에 적용",
+        all_tip = "{ol}켜면 연동 스킬과 지속 시간을, 자기 값이 없는{nl}모든 캐릭터가 같이 씁니다.{nl}끄면 이 캐릭터만의 값이 됩니다",
+        color_code = "색 코드",
+        color_notice = "{ol}앞의 두 문자는 농도를 나타냅니다 (AA = 옅음 - FF = 진함)" ..
+            "{nl}이어지는 6개의 문자는 16진수 컬러 코드입니다{nl}Enter 로 적용",
+        color_tip = "{ol}게이지 색",
+        add_check = 'MUTEKI 에 %s 을(를) 추가하시겠습니까?',
         add_buff = "MUTEKI - %s 버프를 추가했습니다",
+        already = "MUTEKI - %s 은(는) 이미 등록되어 있습니다",
         delete_buff = "MUTEKI - %s 버프를 삭제했습니다",
-        add_new = '{#FFFFFF}{ol}버프 추가',
-        add_buffid = "{#FFFFFF}{ol}버프ID로 직접 추가{/}",
-        lock_notice = "{#FFFFFF}{ol}추종 모드에서는 항상 잠금됩니다",
-        debuff_time = "{#000000}디버프 지속 시간 입력",
-        debuff_notice = "{#FFFFFF}{ol}캐릭터별 스킬 레벨에 따라 조정이 필요합니다",
-        debuff_manage_set = "{#FFFFFF}{ol}지속 시간을 %s 초로 설정했습니다",
-        auto_time = "{#FFFFFF}{ol}ON으로 설정 시 디버프 지속 시간을 자동으로 가져옵니다{nl}주의: 일부 디버프에서는 제대로 작동하지 않을 수 있습니다{nl}그럴 경우, 해당 기능을 OFF로 끄고 수동으로 입력해 주십시오",
-        buff_time_cid = "{#000000}버프 지속 시간 수동 입력",
-        buff_notice_cid = "{#FFFFFF}{ol}마법진 등 일부 시간 획득이 불가능한 버프의 지속 시간을 수동으로 입력합니다{nl}참고: 값은 스킬 레벨 등에 따라 달라질 수 있습니다",
-        skill_text = "{#000000}스킬 ID",
-        skill_notice = "{#FFFFFF}{ol}지속 시간을 입력한 경우{nl}버프와 스킬을 연동하면 시간 측정이 가능해집니다",
-        skill_set = "{#FFFFFF}{ol}%s 스킬과 연동했습니다",
-        add_new_skill = '{#FFFFFF}{ol}스킬 추가'
+        time_set = "MUTEKI - 지속 시간을 %s 초로 설정했습니다",
+        skill_set = "MUTEKI - %s 스킬과 연동했습니다",
+        skill_bad = "MUTEKI - 그 ID 의 스킬이 없습니다",
+        search_hint = "{#DDDDDD}이름을 2글자 이상(또는 정확한 ID) 입력하고{nl}Enter 를 누르세요",
+        search_none = "{#DDDDDD}찾는 것이 없습니다",
+        search_more = "{#AAAAAA}앞의 %d개만 보여줍니다 - 검색어를 더 입력해 좁히세요",
+        add = "추가",
+        added = "등록됨",
+        buff_list_title = "버프 찾기",
+        skill_list_title = "스킬 찾기"
     }
 }
 local function muteki_trans(text)
     local trans_text = g.muteki_trans_tbl["etc"][text]
     if g.lang == "Japanese" or g.lang == "kr" then
-        trans_text = g.muteki_trans_tbl[g.lang][text]
+        trans_text = g.muteki_trans_tbl[g.lang][text] or trans_text
+    end
+    -- 🔑 라벨이 전부 이 함수를 지난다 → 여기서 한 번에 색을 눌러 준다(순백은 눈이 아프다).
+    -- 이미 색이 지정된 문구는 건드리지 않는다
+    -- every label goes through here, so dim once at the source
+    if type(trans_text) == "string" and not string.find(trans_text, "{#", 1, true) then
+        trans_text = "{#DDDDDD}" .. trans_text
     end
     return trans_text
 end
 
+-- 🔑 v1.0.31: 버프 이름이 보이는 곳마다 번호(ClassID)를 같이 적는다 — **이름이 같고 번호만 다른 버프**가
+--    있어서 이름만으로는 어느 것을 등록했는지 알 수 없다(주인 2026-12-11). 형식은 언어와 상관없이 "이름 (12345)"
+-- same-named buffs differ only by ID, so every place that shows a name shows the ID too
+local function muteki_name_id(buff_name, buff_id)
+    return string.format("%s (%s)", tostring(buff_name), tostring(buff_id))
+end
+
+-- 문자열 끝의 UTF-8 글자 하나를 뗀다(줄에 안 들어가는 이름을 줄일 때 쓴다)
+-- drops the last UTF-8 character
+local function muteki_chop(text)
+    local n = #text
+    while n > 1 do
+        local b = string.byte(text, n)
+        if b < 128 or b >= 192 then
+            break
+        end
+        n = n - 1
+    end
+    return string.sub(text, 1, n - 1)
+end
+
 function Muteki_save_settings()
     g.save_json(g.muteki_path, g.muteki_settings)
+end
+
+-- 읽은 설정을 지금 코드가 기대하는 모양으로 맞춘다. **등록한 버프 · 색 · 옵션은 건드리지 않는다.**
+--   · 빠진 칸 채우기(옛 Muteki2ex 이관본은 color 가 nil 일 수 있었다 — 점검 S4)
+--   · etc.lock = 0: v1.0.29 부터 프레임은 늘 클릭을 통과시키고, 옮길 때만 "위치 잡기" 로 푼다(점검 S7).
+--     x · y 는 그대로 남는다
+--   · 수동 시간 · 스킬 연동에서 **값이 전부 0 인 캐릭터 칸은 지운다** — 옛 설정창은 칸을 한 번 건드리기만
+--     해도 {time = 0, skill_id = 0} 을 남겼고, 그게 남아 있으면 "캐릭터별 값이 있다" 로 읽혀
+--     계정 공통 값(all)을 가린다
+-- shape old files for the current code without touching what the user registered
+function Muteki_normalize_settings(settings)
+    if type(settings.etc) ~= "table" then
+        settings.etc = {}
+    end
+    if type(settings.buff_list) ~= "table" then
+        settings.buff_list = {}
+    end
+    local etc = settings.etc
+    if etc.mode ~= "trace" then
+        etc.mode = "fixed"
+    end
+    etc.layer_lv = tonumber(etc.layer_lv) or 80
+    etc.hide_time = tonumber(etc.hide_time) or 300
+    etc.rotate = (etc.rotate == 1) and 1 or 0
+    etc.x = tonumber(etc.x) or 480
+    etc.y = tonumber(etc.y) or 640
+    etc.lock = 0
+    etc.ver = 2
+    for buff_id_str, data in pairs(settings.buff_list) do
+        if type(data) ~= "table" then
+            settings.buff_list[buff_id_str] = nil
+        else
+            if type(data.color) ~= "string" or string.len(data.color) ~= 8 then
+                data.color = g.muteki_default_color
+            end
+            if type(data.not_notify) ~= "table" then
+                data.not_notify = {}
+            end
+            for _, type_key in ipairs({"buffs", "debuffs"}) do
+                if type(data[type_key]) ~= "table" then
+                    data[type_key] = {}
+                end
+                for cid, entry in pairs(data[type_key]) do
+                    if type(entry) ~= "table" or
+                        ((tonumber(entry.buff_time) or 0) <= 0 and (tonumber(entry.debuff_time) or 0) <= 0 and
+                            (tonumber(entry.skill_id) or 0) <= 0) then
+                        data[type_key][cid] = nil
+                    end
+                end
+            end
+        end
+    end
 end
 
 function Muteki_load_settings()
@@ -23174,7 +25449,7 @@ function Muteki_load_settings()
                 local content = sys_opt_file:read("*a")
                 sys_opt_file:close()
                 if content and content ~= "" then
-                    local status, data = pcall(json.decode, content)
+                    local status, data = pcall(json_dec, content)
                     if status and data and data.pc_id then
                         for k, _ in pairs(data.pc_id) do
                             valid_cids[tostring(k)] = true
@@ -23193,11 +25468,9 @@ function Muteki_load_settings()
             if old_settings.pos then
                 settings.etc.x = old_settings.pos.x
                 settings.etc.y = old_settings.pos.y
-                settings.etc.lock = old_settings.pos.lock and 0 or 1
             else
                 settings.etc.x = 480
                 settings.etc.y = 640
-                settings.etc.lock = 1
             end
             if old_settings.buff_list then
                 local function filter_manage_table(source)
@@ -23249,7 +25522,6 @@ function Muteki_load_settings()
                     layer_lv = 80,
                     hide_time = 300,
                     rotate = 0,
-                    lock = 1,
                     y = 640,
                     x = 480
                 },
@@ -23257,13 +25529,16 @@ function Muteki_load_settings()
             }
         end
     end
+    Muteki_normalize_settings(settings)
     g.muteki_settings = settings
     Muteki_save_settings()
 end
 
 function muteki_on_init()
-    -- 입장 사이에 유실된 예약의 잔재를 버린다(Muteki_chat_later 주석 참고)
+    -- 입장 사이에 유실된 예약의 잔재를 버린다(§ Muteki_chat_later 주석)
     g.muteki_chat_q = nil
+    -- 위치 잡기 도중에 맵을 옮겼다 → 프레임이 사라졌으므로 상태도 버린다
+    g.muteki_pos_mode = nil
     if not g.muteki_settings then
         Muteki_load_settings()
     end
@@ -23271,25 +25546,26 @@ function muteki_on_init()
     if _G[old_func] then
         return
     end
-    g.addon:RegisterMsg("BUFF_ADD", "Muteki_BUFF_ON_MSG")
-    g.addon:RegisterMsg("BUFF_UPDATE", "Muteki_BUFF_ON_MSG")
-    g.addon:RegisterMsg("BUFF_REMOVE", "Muteki_BUFF_ON_MSG")
+    -- 🔴 nexus 목록에서 껐다 켤 때마다 이 함수가 다시 돈다(_nexus_addons_toggle_addons) → 같은 메시지를 여러 번 등록하지
+    --    않게 입장당 한 번만 건다(점검 S2). g.REGISTER 는 입장마다 비워지므로 맵을 옮기면 다시 걸린다
+    -- on_init reruns on every menu toggle: register the three messages once per entry
+    if not g.REGISTER["muteki_buff_msg"] then
+        g.REGISTER["muteki_buff_msg"] = true
+        g.addon:RegisterMsg("BUFF_ADD", "Muteki_BUFF_ON_MSG")
+        g.addon:RegisterMsg("BUFF_UPDATE", "Muteki_BUFF_ON_MSG")
+        g.addon:RegisterMsg("BUFF_REMOVE", "Muteki_BUFF_ON_MSG")
+    end
     g.setup_hook_and_event(g.addon, "ICON_USE", "Muteki_ICON_USE", true)
     if g.settings.muteki.use == 0 then
         ui.DestroyFrame(addon_name_lower .. "muteki")
         return
     end
-    g.muteki_default_color = "FFCCCC22"
     g.muteki_buffs = {
         circle = {},
         gauge = {}
     }
     g.muteki_time_buffs = {}
     g.muteki_buff_count = {}
-    g.muteki_highlander = false
-    if g.map_name == "c_highlander" then
-        g.muteki_highlander = true
-    end
     Muteki_buff_frame_init()
     Muteki_skill_list()
     if g.muteki_overload and g.muteki_overload.cid == g.cid then
@@ -23310,17 +25586,22 @@ function muteki_on_init()
                         notify = 1
                     }
                     g.muteki_buff_count[buff_id_str] = 1
-                    local list_type = (buff_data.circle_icon == 1) and "circle" or "gauge"
-                    Muteki_insert_if_not_exists(g.muteki_buffs[list_type], buff_id)
-                    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
-                    local buff_cls = GetClassByType('Buff', buff_id)
-                    Muteki_buff_frame(muteki, "BUFF_ADD", buff_id, buff_cls, buff_data, (buff_data.circle_icon == 1))
-                    Muteki_child_set_pos(muteki)
                 end
             else
                 g.muteki_overload = nil
             end
         end
+    end
+    -- 🔑 이미 걸려 있는 버프를 다시 그린다(점검 S1). 이 함수는 입장 3초 뒤에 돌아서, 클라가 입장 직후
+    --    보내는 BUFF_ADD 는 등록 전에 지나간다 → 예전에는 그 버프가 **다시 걸릴 때까지** 안 보였다.
+    --    알림 없이 그린다(맵을 옮길 때마다 파티 채팅 "start" 가 나가면 안 된다). 위에서 되살린
+    --    오버로드 재사용 대기도 이 한 번에 같이 그려진다
+    -- redraw what is already on the character, silently
+    Muteki_refresh_active_buffs()
+    -- 켰는데 등록한 버프가 없다 → 다음에 할 일을 한 번 알린다(게임을 켠 동안 한 번)
+    if next(g.muteki_settings.buff_list) == nil and not g.muteki_empty_noted then
+        g.muteki_empty_noted = true
+        ui.SysMsg(muteki_trans("empty_notice"))
     end
     local _nexus_addons = ui.GetFrame("_nexus_addons")
     _nexus_addons:RunUpdateScript("Muteki_buffslot_script", 2.0)
@@ -23330,11 +25611,11 @@ end
 -- 2026-09-02 크래시(사용자 신고): BUFF_REMOVE 처리 중 Muteki_handle_buff_end 가
 -- ui.Chat("/p <버프> end") 를 부르다 네이티브 uiChat_OLD 안에서 ACCESS_VIOLATION.
 --   덤프: release/dump/Client_tos_x64_[20260902-162449]_Stack.txt
---   LastUseAddOnMsg: BUFF_REMOVE / RUN_CTHREAD: Muteki_BUFF_ON_MSG
+--   LastUseAddOnMsg: BUFF_REMOVE / RUN_CTHREAD: Muteki_BUFF_ON_MSG / ArgString: 시간 여행 후유증
 -- ⚠️ **파티 부재가 원인이 아니다** — 사용자 확인 결과 파티 중이었고 파티챗 알림도 켜져 있었다.
---    남는 설명은 엔진이 버프 제거를 순회하는 중에 우리가 채팅(UI + 패킷)을 다시 부르는 재진입이다.
+--    남는 설명은 엔진이 버프 제거를 순회하는 중에 우리가 채팅(=UI+패킷)을 다시 부르는 재진입이다.
 -- 🔑 문자열은 **지금** 만든다(버프 클래스가 곧 사라진다). 전송만 한 틱 미룬다.
--- Lua 에러가 아니라 네이티브 크래시라 로그에는 아무 흔적도 남지 않는다
+-- Lua 에러가 아니라 네이티브 크래시라 load_log.txt 에는 아무 흔적도 남지 않는다
 -- defer the engine call out of the buff dispatch; build the text now, send it later
 function Muteki_chat_flush()
     local q = g.muteki_chat_q
@@ -23362,7 +25643,7 @@ local function Muteki_chat_later(text, nico)
         text = text,
         nico = nico
     })
-    -- 🔴 예약은 **조건 없이** 건다. "큐가 빌 때만" 걸면 그 한 번의 예약이 유실될 때
+    -- 🔴 예약은 **조건 없이** 건다. "큐가 빌 때만" 걸었더니, 그 한 번의 예약이 유실되면
     --    (맵 이동·채널 변경·캐릭터 변경) 큐가 non-nil 로 남아 **그 뒤 모든 알림이 조용히 사라진다**
     --    — g 는 _G["ADDONS"] 에 살아서 리로드로도 안 지워진다.
     --    조건 없이 걸면 다음 호출이 스스로 회복시킨다. 중복 예약은 flush 가 큐를 nil 로 만들어
@@ -23371,129 +25652,138 @@ local function Muteki_chat_later(text, nico)
     ReserveScript("Muteki_chat_flush()", 0.1)
 end
 
-function Muteki_BUFF_ON_MSG(frame, msg, is_dummy, buff_id)
-    if g.settings.muteki.use == 0 then
+function Muteki_BUFF_ON_MSG(frame, msg, arg_str, buff_id)
+    if g.settings.muteki.use == 0 or not g.muteki_buffs then
         return
     end
     local buff_id_str = tostring(buff_id)
     local buff_data = g.muteki_settings.buff_list[buff_id_str]
-    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
-    muteki:SetAlpha(10)
-    local notify_val = 0
-    if buff_data and buff_data.not_notify then
-        notify_val = buff_data.not_notify[g.cid] or 0
+    -- 등록 안 한 버프 · 이 캐릭터에서 숨긴 버프는 여기서 끝난다.
+    -- 🔑 예전에는 "dummy" 인수로 이 검사를 건너뛰는 길이 있었고, 그 길이 buff_data == nil 을 그대로
+    --    인덱싱했다(점검 B2 · B3). 화면에서 지우는 일은 이제 Muteki_remove_display 가 직접 한다
+    if not buff_data then
+        return
     end
-    if (buff_data and notify_val == 0) or is_dummy == "dummy" then
-        local now = imcTime.GetAppTime()
-        if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].start_time then
-            if now - g.muteki_buffs[buff_id_str].start_time < 0.5 then
-                return
-            end
+    if buff_data.not_notify and buff_data.not_notify[g.cid] == 1 then
+        return
+    end
+    -- 패치로 버프 클래스가 없어졌다 → 그 버프만 건너뛴다(점검 S3)
+    local buff_cls = GetClassByType('Buff', buff_id)
+    if not buff_cls then
+        return
+    end
+    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
+    if not muteki then
+        return
+    end
+    if not g.muteki_pos_mode then
+        muteki:SetAlpha(10)
+    end
+    local now = imcTime.GetAppTime()
+    if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].start_time then
+        if now - g.muteki_buffs[buff_id_str].start_time < 0.5 then
+            return
         end
-        local is_circle = false
-        if buff_data.circle_icon == 1 then
-            is_circle = true
-        end
-        local buff_cls = GetClassByType('Buff', buff_id)
-        local buff_name = buff_cls.Name
-        local overload_tbl = {4483, 4757}
-        if buff_id == overload_tbl[1] or buff_id == overload_tbl[2] then
-            local my_handle = session.GetMyHandle()
-            local info_buff = info.GetBuff(my_handle, buff_id)
-            if info_buff then
-                g.muteki_overload = {
-                    start_time = now, -- imcTime
-                    buff_id = buff_id,
-                    is_cool = 0,
-                    cid = g.cid
-                }
-                g.muteki_buffs[buff_id_str] = nil
-            else
-                if g.muteki_overload and g.muteki_overload.is_cool == 0 and msg == "BUFF_REMOVE" then
-                    g.muteki_time_buffs[buff_id_str] = {
-                        show = false,
-                        effect = false,
-                        start_time = now,
-                        set_time = 20,
-                        notify = 1
-                    }
-                    g.muteki_overload.is_cool = 1
-                    Muteki_BUFF_ON_MSG(frame, 'BUFF_ADD', is_dummy, buff_id)
-                    return
-                else
-                    if not (g.muteki_overload and g.muteki_overload.is_cool == 1) then
-                        g.muteki_overload = nil
-                    end
-                end
-            end
-        end
-        if msg == 'BUFF_ADD' then
-            g.muteki_remove_notice = g.muteki_remove_notice or {}
-            g.muteki_remove_notice[buff_id_str] = 0
-            g.muteki_buff_count = g.muteki_buff_count or {}
-            g.muteki_buff_count[buff_id_str] = (g.muteki_buff_count[buff_id_str] or 0) + 1
-            if g.muteki_time_buffs and g.muteki_time_buffs[buff_id_str] then
-                g.muteki_buffs[buff_id_str] = g.muteki_time_buffs[buff_id_str]
-                g.muteki_time_buffs[buff_id_str] = nil
-            elseif not g.muteki_buffs[buff_id_str] then
-                g.muteki_buffs[buff_id_str] = {
+    end
+    local is_circle = false
+    if buff_data.circle_icon == 1 then
+        is_circle = true
+    end
+    local buff_name = buff_cls.Name
+    local overload_tbl = {4483, 4757}
+    if buff_id == overload_tbl[1] or buff_id == overload_tbl[2] then
+        local my_handle = session.GetMyHandle()
+        local info_buff = info.GetBuff(my_handle, buff_id)
+        if info_buff then
+            g.muteki_overload = {
+                start_time = now, -- imcTime
+                buff_id = buff_id,
+                is_cool = 0,
+                cid = g.cid
+            }
+            g.muteki_buffs[buff_id_str] = nil
+        else
+            if g.muteki_overload and g.muteki_overload.is_cool == 0 and msg == "BUFF_REMOVE" then
+                g.muteki_time_buffs[buff_id_str] = {
                     show = false,
                     effect = false,
                     start_time = now,
-                    set_time = nil,
-                    notify = 0
+                    set_time = 20,
+                    notify = 1
                 }
-            end
-            g.muteki_buffs.circle = g.muteki_buffs.circle or {}
-            g.muteki_buffs.gauge = g.muteki_buffs.gauge or {}
-            if is_circle then
-                Muteki_insert_if_not_exists(g.muteki_buffs.circle, buff_id)
+                g.muteki_overload.is_cool = 1
+                Muteki_BUFF_ON_MSG(frame, 'BUFF_ADD', arg_str, buff_id)
+                return
             else
-                Muteki_insert_if_not_exists(g.muteki_buffs.gauge, buff_id)
-            end
-            if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].notify == 0 then
-                if buff_data.pt_chat == 1 then
-                    if not string.find(buff_cls.Name, "NoData") then
-                        Muteki_chat_later(string.format("/p %s start", buff_cls.Name), false)
-                    end
-                end
-                if buff_data.nico_chat == 1 then
-                    Muteki_chat_later(string.format("{@st55_a}%s start", buff_name), true)
-                end
-                if buff_data.effect_check == 1 then
-                    local my_handle = session.GetMyHandle()
-                    local actor = world.GetActor(my_handle)
-                    effect.PlayActorEffect(actor, "F_sys_TPBOX_great_300", "None", 1.0, 6.0)
-                end
-                g.muteki_buffs[buff_id_str].notify = 1
-            end
-            if g.muteki_buff_count[buff_id_str] > 0 then
-                Muteki_child_set_pos(muteki)
-            end
-            Muteki_buff_frame(muteki, msg, buff_id, buff_cls, buff_data, is_circle)
-        elseif msg == 'BUFF_REMOVE' then
-            if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].set_time then
-                local now = imcTime.GetAppTime()
-                if g.muteki_buffs[buff_id_str].set_time - (now - g.muteki_buffs[buff_id_str].start_time) > 0 then
-                    return
+                if not (g.muteki_overload and g.muteki_overload.is_cool == 1) then
+                    g.muteki_overload = nil
                 end
             end
-            if is_dummy ~= "dummy" then
-                Muteki_handle_buff_end(muteki, buff_id)
-            end
-            Muteki_child_set_pos(muteki)
-        elseif msg == 'BUFF_UPDATE' then
-            if not g.muteki_buffs[buff_id_str] then
-                g.muteki_buffs[buff_id_str] = {
-                    show = false,
-                    effect = false,
-                    start_time = imcTime.GetAppTime(),
-                    set_time = nil,
-                    notify = 0
-                }
-            end
-            Muteki_buff_frame(muteki, msg, buff_id, buff_cls, buff_data, is_circle)
         end
+    end
+    if msg == 'BUFF_ADD' then
+        g.muteki_remove_notice = g.muteki_remove_notice or {}
+        g.muteki_remove_notice[buff_id_str] = 0
+        g.muteki_buff_count = g.muteki_buff_count or {}
+        g.muteki_buff_count[buff_id_str] = (g.muteki_buff_count[buff_id_str] or 0) + 1
+        if g.muteki_time_buffs and g.muteki_time_buffs[buff_id_str] then
+            g.muteki_buffs[buff_id_str] = g.muteki_time_buffs[buff_id_str]
+            g.muteki_time_buffs[buff_id_str] = nil
+        elseif not g.muteki_buffs[buff_id_str] then
+            g.muteki_buffs[buff_id_str] = {
+                show = false,
+                effect = false,
+                start_time = now,
+                set_time = nil,
+                notify = 0
+            }
+        end
+        g.muteki_buffs.circle = g.muteki_buffs.circle or {}
+        g.muteki_buffs.gauge = g.muteki_buffs.gauge or {}
+        if is_circle then
+            Muteki_insert_if_not_exists(g.muteki_buffs.circle, buff_id)
+        else
+            Muteki_insert_if_not_exists(g.muteki_buffs.gauge, buff_id)
+        end
+        if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].notify == 0 then
+            if buff_data.pt_chat == 1 then
+                if not string.find(buff_cls.Name, "NoData") then
+                    Muteki_chat_later(string.format("/p %s start", buff_cls.Name), false)
+                end
+            end
+            if buff_data.nico_chat == 1 then
+                Muteki_chat_later(string.format("{@st55_a}%s start", buff_name), true)
+            end
+            if buff_data.effect_check == 1 then
+                local my_handle = session.GetMyHandle()
+                local actor = world.GetActor(my_handle)
+                effect.PlayActorEffect(actor, "F_sys_TPBOX_great_300", "None", 1.0, 6.0)
+            end
+            g.muteki_buffs[buff_id_str].notify = 1
+        end
+        if g.muteki_buff_count[buff_id_str] > 0 then
+            Muteki_child_set_pos(muteki)
+        end
+        Muteki_buff_frame(muteki, msg, buff_id, buff_cls, buff_data, is_circle)
+    elseif msg == 'BUFF_REMOVE' then
+        if g.muteki_buffs[buff_id_str] and g.muteki_buffs[buff_id_str].set_time then
+            if g.muteki_buffs[buff_id_str].set_time - (now - g.muteki_buffs[buff_id_str].start_time) > 0 then
+                return
+            end
+        end
+        Muteki_handle_buff_end(muteki, buff_id)
+        Muteki_child_set_pos(muteki)
+    elseif msg == 'BUFF_UPDATE' then
+        if not g.muteki_buffs[buff_id_str] then
+            g.muteki_buffs[buff_id_str] = {
+                show = false,
+                effect = false,
+                start_time = imcTime.GetAppTime(),
+                set_time = nil,
+                notify = 0
+            }
+        end
+        Muteki_buff_frame(muteki, msg, buff_id, buff_cls, buff_data, is_circle)
     end
 end
 
@@ -23506,7 +25796,8 @@ function Muteki_handle_buff_end(notice_frame, buff_id)
         notice = true
         g.muteki_remove_notice[buff_id_str] = 1
     end
-    if notice then
+    -- 등록을 지운 버프는 buff_data 가 없다 → 알림 없이 화면에서만 지운다
+    if notice and buff_data and buff_cls then
         if buff_data.pt_chat == 1 then
             if not string.find(buff_cls.Name, "NoData") then
                 Muteki_chat_later(string.format("/p %s end", buff_cls.Name), false)
@@ -23522,63 +25813,96 @@ function Muteki_handle_buff_end(notice_frame, buff_id)
     if g.muteki_buffs[buff_id_str] then
         g.muteki_buffs[buff_id_str] = nil
     end
-    if g.muteki_buff_count[buff_id_str] then
+    if g.muteki_buff_count and g.muteki_buff_count[buff_id_str] then
         g.muteki_buff_count[buff_id_str] = nil
     end
     local ui_types = {"circle", "gauge"}
     for _, ui_type in ipairs(ui_types) do
         local child_name = ui_type .. "_" .. buff_id
-        local child = GET_CHILD(notice_frame, child_name)
-        if child then
-            local target_list = g.muteki_buffs[ui_type]
-            if target_list then
-                for i = #target_list, 1, -1 do
-                    if target_list[i] == buff_id then
-                        table.remove(target_list, i)
-                        break
-                    end
+        -- 목록에서는 컨트롤이 있든 없든 뺀다(게이지 ↔ 아이콘을 바꾼 직후에는 한쪽에만 있다)
+        local target_list = g.muteki_buffs[ui_type]
+        if target_list then
+            for i = #target_list, 1, -1 do
+                if target_list[i] == buff_id then
+                    table.remove(target_list, i)
+                    break
                 end
             end
+        end
+        local child = GET_CHILD(notice_frame, child_name)
+        if child then
             DESTROY_CHILD_BYNAME(notice_frame, child_name)
         end
     end
 end
 
+-- 알림 없이 화면에서 지운다. 등록 해제 · "이 캐릭터에서는 숨김" · 다시 그리기 전에 쓴다.
+-- 🔑 예전에는 이 일을 Muteki_BUFF_ON_MSG(…, "BUFF_REMOVE", "dummy", id) 로 했는데, dummy 는
+--    Muteki_handle_buff_end 를 **건너뛰어서** 게이지가 그대로 남았다(점검 B2 · B3)
+-- take one buff off the screen without the end alerts
+function Muteki_remove_display(buff_id)
+    buff_id = tonumber(buff_id)
+    if not buff_id or not g.muteki_buffs then
+        return
+    end
+    g.muteki_remove_notice = g.muteki_remove_notice or {}
+    g.muteki_remove_notice[tostring(buff_id)] = 1
+    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
+    if not muteki then
+        g.muteki_buffs[tostring(buff_id)] = nil
+        return
+    end
+    Muteki_handle_buff_end(muteki, buff_id)
+    Muteki_child_set_pos(muteki)
+end
+
 function Muteki_ICON_USE(my_frame, my_msg)
-    if g.settings.muteki.use == 0 then
+    if g.settings.muteki.use == 0 or not g.muteki_buffs or not g.muteki_skills then
         return
     end
     local icon, reAction = g.get_event_args(my_msg)
     if icon then
         AUTO_CAST(icon)
         local cur_time = ICON_UPDATE_SKILL_COOLDOWN(icon)
-        if cur_time > 0 then
+        if (tonumber(cur_time) or 0) > 0 then
             return
         end
         local icon_info = icon:GetInfo()
         if icon_info:GetCategory() == 'Skill' then
             local skill_id = icon_info.type
             local skill_id_str = tostring(skill_id)
-            if g.muteki_buffs[g.muteki_skills[skill_id_str].buff_id] then
+            -- 🔴 연동한 스킬이 아니면 여기서 끝낸다. 예전에는 이 nil 검사가 **인덱싱 뒤에** 있어서
+            --    연동하지 않은 스킬(= 거의 모든 스킬)을 쓸 때마다 에러가 났다(점검 B1)
+            -- the nil check used to come after the index: every unlinked skill use threw
+            local skill_list = g.muteki_skills[skill_id_str]
+            if not skill_list then
                 return
             end
-            local skill_list = g.muteki_skills[skill_id_str]
-            if skill_list then
-                g.muteki_time_buffs[skill_list.buff_id] = {
-                    show = false,
-                    effect = false,
-                    start_time = imcTime.GetAppTime(),
-                    set_time = skill_list.time,
-                    notify = 0
-                }
-                Muteki_BUFF_ON_MSG("", 'BUFF_ADD', "", tonumber(skill_list.buff_id))
+            if g.muteki_buffs[skill_list.buff_id] then
+                return
             end
+            g.muteki_time_buffs[skill_list.buff_id] = {
+                show = false,
+                effect = false,
+                start_time = imcTime.GetAppTime(),
+                set_time = skill_list.time,
+                notify = 0
+            }
+            Muteki_BUFF_ON_MSG("", 'BUFF_ADD', "", tonumber(skill_list.buff_id))
         end
     end
 end
 
 function Muteki_SET_BUFF_SLOT(my_frame, my_msg)
+    -- 껐으면 새 버프 아이콘에 좌클릭 등록을 붙이지 않는다(점검 B7). 이미 붙은 것은
+    -- Muteki_add_buff_msg 가 같은 검사로 막는다
+    if g.settings.muteki.use == 0 then
+        return
+    end
     local slot, capt, class, buff_type = g.get_event_args(my_msg)
+    if not slot or not class then
+        return
+    end
     AUTO_CAST(slot)
     slot:SetEventScript(ui.LBUTTONDOWN, 'Muteki_add_buff_msg')
     slot:SetEventScriptArgString(ui.LBUTTONDOWN, class.Name)
@@ -23596,10 +25920,10 @@ function Muteki_buffslot_script(_nexus_addons)
                     local slot = slotlist[i]
                     AUTO_CAST(slot)
                     local icon = slot:GetIcon()
-                    local icon_info = icon:GetInfo()
-                    local buff_id = icon_info.type
-                    if buff_id ~= 0 then
-                        local buff_cls = GetClassByType("Buff", buff_id)
+                    local icon_info = icon and icon:GetInfo()
+                    local buff_id = icon_info and icon_info.type or 0
+                    local buff_cls = buff_id ~= 0 and GetClassByType("Buff", buff_id)
+                    if buff_cls then
                         slot:SetEventScript(ui.LBUTTONDOWN, 'Muteki_add_buff_msg')
                         slot:SetEventScriptArgString(ui.LBUTTONDOWN, buff_cls.Name)
                         slot:SetEventScriptArgNumber(ui.LBUTTONDOWN, buff_id)
@@ -23612,50 +25936,134 @@ function Muteki_buffslot_script(_nexus_addons)
     return 0
 end
 
+-- 위치 잡기용 예시(아이콘 1 + 게이지 2). 진짜 컨트롤과 같은 모양으로 그려야 자리를 가늠할 수 있다.
+-- 이름이 "sample_" 로 시작해서 Muteki_reorder_ui_elements · Muteki_notice_update 가 건드리지 않는다
+-- fake rows for "set position", drawn like the real ones
+function Muteki_sample_draw(muteki, on)
+    if not on then
+        muteki:RemoveChild("sample_circle")
+        muteki:RemoveChild("sample_gauge_1")
+        muteki:RemoveChild("sample_gauge_2")
+        muteki:RemoveChild("pos_done")
+        return
+    end
+    local circle = muteki:CreateOrGetControl("picture", "sample_circle", 50, 5, 50, 50)
+    AUTO_CAST(circle)
+    circle:SetImage("icon_item_nothing")
+    circle:SetEnableStretch(1)
+    circle:EnableHitTest(0)
+    local circle_time = circle:CreateOrGetControl("richtext", "buff_time", 0, 0, 50, 30)
+    AUTO_CAST(circle_time)
+    circle_time:SetGravity(ui.RIGHT, ui.TOP)
+    circle_time:SetText("{ol}{s22}12.3")
+    for i = 1, 2 do
+        local child = muteki:CreateOrGetControl("picture", "sample_gauge_" .. i, 0, 60 + 25 * (i - 1), 250, 20)
+        AUTO_CAST(child)
+        child:SetEnableStretch(1)
+        child:EnableHitTest(0)
+        local gauge_back = child:CreateOrGetControl("picture", "gauge_back", 0, 10, 250, 10)
+        AUTO_CAST(gauge_back)
+        gauge_back:SetImage("fullblack")
+        gauge_back:SetEnableStretch(1)
+        gauge_back:EnableHitTest(0)
+        local gauge_front = child:CreateOrGetControl("picture", "gauge_front", 0, 10, 250 * (1 - 0.3 * i), 10)
+        AUTO_CAST(gauge_front)
+        gauge_front:SetImage("fullwhite")
+        gauge_front:SetEnableStretch(1)
+        gauge_front:EnableHitTest(0)
+        gauge_front:SetColorTone(g.muteki_colors[i * 3])
+        local buff_name_ctrl = child:CreateOrGetControl("richtext", "buff_name", 0, 0, 10, 20)
+        AUTO_CAST(buff_name_ctrl)
+        buff_name_ctrl:SetText(string.format("{ol}{s12}{img icon_item_nothing 15 15}%s %d", muteki_trans("sample"), i))
+        local buff_time_ctrl = child:CreateOrGetControl("richtext", "buff_time", 180, 0, 30, 20)
+        AUTO_CAST(buff_time_ctrl)
+        buff_time_ctrl:SetText(string.format("{ol}{s18}%.1f", 40 - 15 * i))
+        buff_time_ctrl:SetColorTone(g.muteki_colors[i * 3])
+    end
+    -- 설정창이 닫혀도 여기서 끝낼 수 있게 프레임 안에도 완료 버튼을 둔다(아이콘 줄 왼쪽의 빈 자리)
+    local done = muteki:CreateOrGetControl("button", "pos_done", 0, 14, 48, 28)
+    AUTO_CAST(done)
+    done:SetSkinName("test_cardtext_btn")
+    done:SetText("{ol}{s13}" .. muteki_trans("pos_done"))
+    done:SetEventScript(ui.LBUTTONUP, "Muteki_pos_toggle")
+end
+
 function Muteki_buff_frame_init()
+    -- 🔴 꺼져 있으면 만들지 않는다. 메뉴의 "설정" 은 꺼진 상태에서도 열리고, 예전에는 거기서
+    --    옵션을 만지면 프레임이 화면에 생겼다(점검 B5)
+    if g.settings.muteki.use == 0 then
+        return
+    end
+    local etc = g.muteki_settings.etc
+    local pos_mode = g.muteki_pos_mode == true
     local muteki = ui.CreateNewFrame("chat_memberlist", addon_name_lower .. "muteki", 0, 0, 0, 0)
     AUTO_CAST(muteki)
-    muteki:SetSkinName("None")
-    if g.muteki_settings.etc.mode == "fixed" then
-        muteki:SetOffset(g.muteki_settings.etc.x, g.muteki_settings.etc.y)
+    muteki:SetTitleBarSkin("None")
+    if etc.mode == "fixed" or pos_mode then
+        muteki:SetOffset(etc.x, etc.y)
         muteki:StopUpdateScript("_FRAME_AUTOPOS")
     else
         local handle = session.GetMyHandle()
         FRAME_AUTO_POS_TO_OBJ(muteki, handle, muteki:GetWidth() - 145, 50, 3, 1)
-        g.muteki_settings.etc.lock = 0
-        Muteki_save_settings()
-        local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
-        if settings then
-            AUTO_CAST(settings)
-            local move_toggle = GET_CHILD_RECURSIVELY(settings, "move_toggle")
-            AUTO_CAST(move_toggle)
-            local icon_name = "test_com_ability_on"
-            move_toggle:SetImage(icon_name)
-        end
     end
-    muteki:SetLayerLevel(g.muteki_settings.etc.layer_lv)
-    muteki:EnableHittestFrame(g.muteki_settings.etc.lock)
-    muteki:EnableMove(g.muteki_settings.etc.lock)
-    if g.muteki_settings.etc.lock == 1 then
-        local title = muteki:CreateOrGetControl("richtext", "title", 0, 0, 40, 10)
-        AUTO_CAST(title)
-        title:SetGravity(ui.LEFT, ui.TOP)
-        title:SetText("{ol}{s10}Muteki")
-        muteki:SetSkinName("chat_window")
-        muteki:Resize(100, 20)
-        muteki:SetAlpha(10)
+    muteki:SetLayerLevel(etc.layer_lv)
+    -- 🔑 평소에는 늘 클릭을 통과시킨다. 예전의 "프레임 잠금" 스위치는 풀어 둔 동안(기본값이었다)
+    --    화면 가운데 아래에서 클릭을 먹었다(점검 S7). 옮길 때만 "위치 잡기" 가 잠깐 푼다
+    -- click-through except while the user is placing it
+    muteki:EnableHittestFrame(pos_mode and 1 or 0)
+    muteki:EnableMove(pos_mode and 1 or 0)
+    muteki:RemoveChild("title") -- v1.0.28 까지의 "Muteki" 제목 상자
+    if pos_mode then
+        muteki:SetSkinName("bg2")
+        muteki:SetAlpha(110)
     else
-        muteki:RemoveChild("title")
-        muteki:Resize(250, 210)
+        muteki:SetSkinName("None")
+        muteki:SetAlpha(10)
     end
+    Muteki_sample_draw(muteki, pos_mode)
+    muteki:Resize(250, 210)
     muteki:ShowWindow(1)
     muteki:SetEventScript(ui.LBUTTONUP, "Muteki_notic_frame_end_drag")
 end
 
 function Muteki_notic_frame_end_drag(muteki)
+    if not g.muteki_pos_mode then
+        return
+    end
     g.muteki_settings.etc.x = muteki:GetX()
     g.muteki_settings.etc.y = muteki:GetY()
     Muteki_save_settings()
+end
+
+-- "위치 잡기" 켜기/끄기. 설정창의 버튼과 프레임 안의 [완료] 버튼이 같이 쓴다
+-- toggles placement mode: sample gauges on a draggable box, saved when it is turned off
+function Muteki_pos_toggle()
+    if g.settings.muteki.use == 0 then
+        ui.SysMsg(muteki_trans("need_on"))
+        return
+    end
+    local etc = g.muteki_settings.etc
+    if g.muteki_pos_mode then
+        local muteki = ui.GetFrame(addon_name_lower .. "muteki")
+        if muteki then
+            etc.x = muteki:GetX()
+            etc.y = muteki:GetY()
+        end
+        g.muteki_pos_mode = nil
+        ui.SysMsg(muteki_trans("pos_saved"))
+    else
+        -- 따라다니는 동안에는 자리가 없다 → 고정으로 바꾸고 시작한다
+        etc.mode = "fixed"
+        g.muteki_pos_mode = true
+        ui.SysMsg(muteki_trans("pos_start"))
+    end
+    Muteki_save_settings()
+    Muteki_buff_frame_init()
+    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
+    if muteki and g.muteki_buffs then
+        Muteki_child_set_pos(muteki)
+    end
+    Muteki_settings_head_update()
 end
 
 function Muteki_buff_frame(notice_frame, msg, buff_id, buff_cls, buff_data, is_circle)
@@ -23707,7 +26115,7 @@ function Muteki_buff_frame(notice_frame, msg, buff_id, buff_cls, buff_data, is_c
             if is_cool then
                 gauge_front:SetColorTone("FFFFFFFF")
             else
-                gauge_front:SetColorTone(buff_data.color)
+                gauge_front:SetColorTone(buff_data.color or g.muteki_default_color)
             end
             local buff_name_ctrl = child:CreateOrGetControl("richtext", "buff_name", 0, 0, 10, 20)
             buff_name_ctrl:SetText(string.format("{ol}{s12}{img %s 15 15}%s", image_name, buff_cls.Name))
@@ -23799,32 +26207,43 @@ function Muteki_buff_frame(notice_frame, msg, buff_id, buff_cls, buff_data, is_c
 end
 
 function Muteki_notice_update(child)
-    local child_name = child:GetName()
     local muteki = child:GetParent()
     local buff_id = child:GetUserIValue("BUFF_ID")
     local buff_id_str = tostring(buff_id)
-    local my_handle = session.GetMyHandle()
+    local buff_data = g.muteki_settings.buff_list[buff_id_str]
+    local buff_state = g.muteki_buffs and g.muteki_buffs[buff_id_str]
+    -- 떠 있는 동안 등록이 지워졌거나 이 캐릭터에서 숨겨졌다 → 끝내 줄 메시지가 더는 오지 않으므로
+    -- 여기서 지운다. 예전에는 마지막 모습으로 굳거나 0.1초마다 nil 을 인덱싱했다(점검 B2 · B3)
+    -- nothing will end this row any more, so it ends itself
+    if not buff_data or not buff_state or (buff_data.not_notify and buff_data.not_notify[g.cid] == 1) then
+        Muteki_remove_display(buff_id)
+        return 0
+    end
     local cur_time = Muteki_get_remaining_time(buff_id)
-    local ui_type = string.find(child:GetName(), "circle_") and "circle" or "gauge"
+    local ui_type = string.find(child:GetName(), "circle_", 1, true) and "circle" or "gauge"
     if cur_time <= 0 then
         Muteki_BUFF_ON_MSG(nil, "BUFF_REMOVE", "", buff_id)
         return 0
     end
     if (cur_time <= g.muteki_settings.etc.hide_time) or (cur_time == math.huge) then
         child:ShowWindow(1)
-        g.muteki_buffs[buff_id_str].show = true
+        buff_state.show = true
     else
         child:ShowWindow(0)
-        g.muteki_buffs[buff_id_str].show = false
+        buff_state.show = false
     end
     Muteki_child_set_pos(muteki)
-    if g.muteki_buffs[buff_id_str].show == false then
+    if buff_state.show == false then
         return 1
     end
     if ui_type == "circle" then
         if cur_time == math.huge then
+            -- 🔴 buff_over 는 **중첩 표시를 켰을 때만** 만들어진다. 지속 시간이 없는 버프를 아이콘으로
+            --    두고 중첩 표시를 끄면 0.1초마다 nil 을 불렀다(점검 B4)
             local buff_over_ctrl = GET_CHILD(child, "buff_over")
-            buff_over_ctrl:ShowWindow(1)
+            if buff_over_ctrl then
+                buff_over_ctrl:ShowWindow(1)
+            end
         elseif cur_time > 0 then
             local stat = string.format("{ol}{s22}%.1f", cur_time)
             if cur_time >= 60 then
@@ -23845,11 +26264,11 @@ function Muteki_notice_update(child)
         if cur_time > 0 and cur_time ~= math.huge then
             buff_time_ctrl:ShowWindow(1)
             buff_time_ctrl:SetText(string.format("{ol}{s18}%.1f", cur_time))
-            buff_time_ctrl:SetColorTone(g.muteki_settings.buff_list[buff_id_str].color)
+            buff_time_ctrl:SetColorTone(buff_data.color or g.muteki_default_color)
         else
             buff_time_ctrl:ShowWindow(0)
         end
-        local start_time = tonumber(child:GetUserValue("START_TIME"))
+        local start_time = tonumber(child:GetUserValue("START_TIME")) or 0
         local ratio = 0
         if cur_time == math.huge then
             ratio = 1.0
@@ -23861,8 +26280,6 @@ function Muteki_notice_update(child)
         if gauge_front then
             gauge_front:Resize(250 * ratio, 10)
         end
-        local gauge_front = GET_CHILD(child, "gauge_front")
-        AUTO_CAST(gauge_front)
     end
     return 1
 end
@@ -23870,6 +26287,21 @@ end
 function Muteki_child_set_pos(muteki)
     local circle_count = Muteki_reorder_ui_elements(muteki, "circle")
     local gauge_count = Muteki_reorder_ui_elements(muteki, "gauge")
+    if g.muteki_pos_mode then
+        -- 예시는 진짜 줄 **뒤에** 놓는다(겹치지 않게)
+        local sample_circle = GET_CHILD(muteki, "sample_circle")
+        if sample_circle then
+            sample_circle:SetOffset((circle_count + 1) * 50, 5)
+            circle_count = circle_count + 1
+        end
+        for i = 1, 2 do
+            local sample = GET_CHILD(muteki, "sample_gauge_" .. i)
+            if sample then
+                sample:SetOffset(0, gauge_count * 25 + 60)
+                gauge_count = gauge_count + 1
+            end
+        end
+    end
     local x = circle_count * 50 + 50
     if x < 250 then
         x = 250
@@ -23943,856 +26375,1260 @@ function Muteki_insert_if_not_exists(list, value)
     table.insert(list, value)
 end
 
+-- 버프 하나를 **알림 없이** 다시 그린다. 설정을 바꿨을 때(모양 · 색 · 중첩 표시 · 숨김)와
+-- 맵에 들어왔을 때 쓴다.
+-- 🔑 예전의 Muteki_refresh_active_buffs 는 진짜 메시지인 척 BUFF_REMOVE → BUFF_ADD 를 다시 보냈다.
+--    그래서 파티 채팅 알림을 켠 버프는 **설정을 하나 바꿀 때마다 "end" 와 "start" 가 다시 나갔다.**
+--    여기서는 notify = 1 로 채워 알림을 건너뛴다. 스킬 연동으로 돌고 있던 타이머(set_time)는 이어 간다
+-- redraw one buff with no alerts; a running manual timer survives the redraw
+function Muteki_refresh_buff(buff_id)
+    buff_id = tonumber(buff_id)
+    if not buff_id or g.settings.muteki.use == 0 or not g.muteki_buffs then
+        return
+    end
+    local buff_id_str = tostring(buff_id)
+    local old = g.muteki_buffs[buff_id_str]
+    local old_count = g.muteki_buff_count and g.muteki_buff_count[buff_id_str]
+    Muteki_remove_display(buff_id)
+    local buff_data = g.muteki_settings.buff_list[buff_id_str]
+    if not buff_data or (buff_data.not_notify and buff_data.not_notify[g.cid] == 1) then
+        return
+    end
+    local buff_cls = GetClassByType("Buff", buff_id)
+    local muteki = ui.GetFrame(addon_name_lower .. "muteki")
+    if not buff_cls or not muteki then
+        return
+    end
+    local now = imcTime.GetAppTime()
+    local has_timer = type(old) == "table" and old.set_time ~= nil and (old.set_time - (now - old.start_time)) > 0
+    local info_buff = info.GetBuff(session.GetMyHandle(), buff_id)
+    if not has_timer and not info_buff then
+        return
+    end
+    if has_timer then
+        old.notify = 1
+        g.muteki_buffs[buff_id_str] = old
+    else
+        -- 이미 최대 중첩이면 그 이펙트 · 효과음도 다시 내지 않는다
+        local max_over = tonumber(buff_cls.OverBuff) or 0
+        g.muteki_buffs[buff_id_str] = {
+            show = false,
+            effect = (type(old) == "table" and old.effect == true) or (max_over > 1 and info_buff.over >= max_over),
+            start_time = now,
+            set_time = nil,
+            notify = 1
+        }
+    end
+    g.muteki_buff_count = g.muteki_buff_count or {}
+    g.muteki_buff_count[buff_id_str] = old_count or 1
+    -- 끝날 때의 알림은 평소대로 나가야 한다
+    g.muteki_remove_notice[buff_id_str] = 0
+    local is_circle = buff_data.circle_icon == 1
+    Muteki_insert_if_not_exists(g.muteki_buffs[is_circle and "circle" or "gauge"], buff_id)
+    Muteki_buff_frame(muteki, "BUFF_ADD", buff_id, buff_cls, buff_data, is_circle)
+    Muteki_buff_frame(muteki, "BUFF_UPDATE", buff_id, buff_cls, buff_data, is_circle)
+    Muteki_child_set_pos(muteki)
+end
+
 function Muteki_refresh_active_buffs()
-    local my_handle = session.GetMyHandle()
     if g.muteki_settings.buff_list then
-        for b_id_str, buff_data in pairs(g.muteki_settings.buff_list) do
-            local b_id = tonumber(b_id_str)
-            local info_buff = info.GetBuff(my_handle, b_id)
-            if info_buff then
-                local not_notify_val = buff_data.not_notify and buff_data.not_notify[g.cid]
-                if not_notify_val == 1 then
-                    Muteki_BUFF_ON_MSG("", "BUFF_REMOVE", "dummy", b_id)
-                else
-                    Muteki_BUFF_ON_MSG("", "BUFF_REMOVE", "", b_id)
-                    Muteki_BUFF_ON_MSG("", "BUFF_ADD", "", b_id)
-                    Muteki_BUFF_ON_MSG("", "BUFF_UPDATE", "", b_id)
-                end
-            end
+        for b_id_str, _ in pairs(g.muteki_settings.buff_list) do
+            Muteki_refresh_buff(b_id_str)
         end
     end
+end
+
+-- 이 버프의 수동 시간 · 스킬 연동이 들어가는 칸 이름. 디버프는 debuffs / debuff_time,
+-- 그 밖은 buffs / buff_time (v1.0.28 까지의 설정창과 같은 기준)
+function Muteki_manage_keys(buff_id)
+    local buff_cls = GetClassByType("Buff", tonumber(buff_id))
+    if buff_cls and (buff_cls.Group1 == "Debuff" or buff_cls.Group1 == "Deuff") then
+        return "debuffs", "debuff_time"
+    end
+    return "buffs", "buff_time"
+end
+
+-- 이 캐릭터가 쓸 수동 시간 · 스킬 연동 값. **캐릭터 칸이 있으면 그것, 없으면 계정 공통(all).**
+-- 둘째 반환값 = 계정 공통을 쓰고 있는가.
+-- 🔑 "all" 은 캐릭터 ID 와 같은 자리에 들어가는 키다. v1.0.28 이하는 `cid == g.cid` 인 칸만 읽으므로
+--    옛 버전으로 내려가도 이 키는 그냥 무시된다(파일이 깨지지 않는다)
+-- own value first, then the account-wide one stored under the "all" key
+function Muteki_manage_get(buff_data, type_key)
+    local tbl = buff_data[type_key]
+    if type(tbl) ~= "table" then
+        return nil, true
+    end
+    if type(tbl[g.cid]) == "table" then
+        return tbl[g.cid], false
+    end
+    if type(tbl.all) == "table" then
+        return tbl.all, true
+    end
+    return nil, true
 end
 
 function Muteki_skill_list()
     g.muteki_skills = {}
     local buff_list = g.muteki_settings.buff_list
     for buff_id, buff_data in pairs(buff_list) do
-        Muteki_process_management_data(buff_data.debuffs, "debuff_time", buff_id)
-        Muteki_process_management_data(buff_data.buffs, "buff_time", buff_id)
+        Muteki_process_management_data(buff_data, "debuffs", "debuff_time", buff_id)
+        Muteki_process_management_data(buff_data, "buffs", "buff_time", buff_id)
     end
 end
 
-function Muteki_process_management_data(tbl, time_key, buff_id)
-    if not tbl then
+function Muteki_process_management_data(buff_data, type_key, time_key, buff_id)
+    local entry = Muteki_manage_get(buff_data, type_key)
+    if not entry then
         return
     end
-    for cid, info in pairs(tbl) do
-        if type(info) == "table" and info.skill_id and info[time_key] then
-            if cid == g.cid and info[time_key] > 0 then
-                local skill_id = info.skill_id
-                g.muteki_skills[tostring(skill_id)] = {
-                    time = info[time_key],
-                    buff_id = buff_id
-                }
-            end
-        end
+    local skill_id = tonumber(entry.skill_id) or 0
+    local time = tonumber(entry[time_key]) or 0
+    if skill_id > 0 and time > 0 then
+        g.muteki_skills[tostring(skill_id)] = {
+            time = time,
+            buff_id = buff_id
+        }
     end
 end
 
+-- ============================================================
+-- 등록 / 해제 — 설정창 · 검색 창 · 게임 버프창 좌클릭이 모두 이 둘을 쓴다
+-- ============================================================
+-- 🔑 예전에는 등록 코드가 두 군데에 복사돼 있었고, **이미 등록한 버프를 다시 등록하면 그 버프의
+--    설정(색 · 알림 · 스킬 연동)을 기본값으로 덮었다.** 지금은 이미 있으면 알리기만 한다.
+-- 기본값(v1.0.29): 중첩되는 버프는 중첩 표시 켬, 색은 견본 10개를 돌아가며 배정
+-- one place to register a buff; re-registering no longer resets what was configured
+function Muteki_register_buff(buff_id)
+    buff_id = tonumber(buff_id)
+    local buff_cls = buff_id and GetClassByType("Buff", buff_id)
+    if not buff_cls then
+        return
+    end
+    if not g.muteki_settings then
+        Muteki_load_settings()
+    end
+    local buff_id_str = tostring(buff_id)
+    if g.muteki_settings.buff_list[buff_id_str] then
+        ui.SysMsg(string.format(muteki_trans("already"), muteki_name_id(buff_cls.Name, buff_id)))
+        return
+    end
+    local etc = g.muteki_settings.etc
+    local color_idx = ((tonumber(etc.color_idx) or 0) % #g.muteki_colors) + 1
+    etc.color_idx = color_idx
+    g.muteki_settings.buff_list[buff_id_str] = {
+        circle_icon = 0,
+        effect_check = 0,
+        not_notify = {},
+        count_display = ((tonumber(buff_cls.OverBuff) or 0) > 1) and 1 or 0,
+        pt_chat = 0,
+        nico_chat = 0,
+        end_sound = 0,
+        color = g.muteki_colors[color_idx],
+        buffs = {},
+        debuffs = {}
+    }
+    Muteki_save_settings()
+    ui.SysMsg(string.format(muteki_trans("add_buff"), muteki_name_id(buff_cls.Name, buff_id)))
+    Muteki_settings_sync()
+    -- 지금 걸려 있으면 바로 띄운다
+    Muteki_refresh_buff(buff_id)
+end
+
+function Muteki_unregister_buff(buff_id)
+    buff_id = tonumber(buff_id)
+    if not buff_id or not g.muteki_settings then
+        return
+    end
+    local buff_id_str = tostring(buff_id)
+    if not g.muteki_settings.buff_list[buff_id_str] then
+        return
+    end
+    g.muteki_settings.buff_list[buff_id_str] = nil
+    if g.muteki_open_rows then
+        g.muteki_open_rows[buff_id_str] = nil
+    end
+    Muteki_save_settings()
+    Muteki_skill_list()
+    -- 🔴 떠 있던 게이지를 **직접** 지운다(점검 B2)
+    Muteki_remove_display(buff_id)
+    local buff_cls = GetClassByType("Buff", buff_id)
+    ui.SysMsg(string.format(muteki_trans("delete_buff"),
+        buff_cls and muteki_name_id(buff_cls.Name, buff_id) or buff_id_str))
+    Muteki_settings_sync()
+end
+
+-- 해제는 한 번 묻는다 — 색 · 알림 · 스킬 연동이 같이 사라지기 때문이다
+function Muteki_delete_buff(frame, ctrl, arg_str, buff_id)
+    buff_id = tonumber(buff_id)
+    if not buff_id then
+        return
+    end
+    local buff_cls = GetClassByType("Buff", buff_id)
+    local msg = string.format(muteki_trans("del_check"),
+        buff_cls and muteki_name_id(buff_cls.Name, buff_id) or tostring(buff_id))
+    ui.MsgBox(msg, string.format("Muteki_unregister_buff(%d)", buff_id), "None")
+end
+
+-- 게임 버프창의 아이콘 좌클릭 → 확인 → 등록. **v1.0.29 에서도 그대로 둔다**(주인 결정)
+-- left-click on a slot of the game's own buff bar; kept on purpose
+function Muteki_add_buff_msg(frame, ctrl, cls_name, buff_id)
+    -- 껐으면 아무것도 묻지 않는다. 슬롯에 붙은 스크립트는 맵을 옮길 때까지 남는다(점검 B7)
+    if g.settings.muteki.use == 0 then
+        return
+    end
+    buff_id = tonumber(buff_id)
+    if not buff_id or not g.muteki_settings or g.muteki_settings.buff_list[tostring(buff_id)] then
+        return
+    end
+    local msg = string.format(muteki_trans('add_check'), muteki_name_id(cls_name, buff_id))
+    ui.MsgBox(msg, string.format("Muteki_register_buff(%d)", buff_id), "None")
+end
+
+function Muteki_sorted_ids()
+    local ids = {}
+    for buff_id_str, _ in pairs(g.muteki_settings.buff_list) do
+        local buff_id = tonumber(buff_id_str)
+        if buff_id then
+            table.insert(ids, buff_id)
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- ============================================================
+-- 설정창 (v1.0.29 재구성)
+--   위: 위치(따라다니기 · 위치 잡기) + 숨김 기준 + [고급 설정](레이어 · 회전)
+--   가운데: 지금 걸려 있는 버프 — 아이콘을 누르면 등록 / 해제
+--   아래: 등록한 버프. **한 개 = 한 줄**(아이콘 · 이름 · 게이지/아이콘 · 색 · 고급 · 삭제).
+--         알림 4종 · 중첩 · 캐릭터별 숨김 · 스킬 연동은 그 줄의 [고급] 을 눌러 펼친다
+-- 🔑 옵션을 바꿔도 창을 다시 만들지 않는다. 그 줄(또는 그 컨트롤)만 고친다 — 예전에는 체크 하나마다
+--    전체를 지우고 다시 그려 스크롤이 맨 위로 돌아가고 입력 중 포커스가 빠졌다(점검 S5)
+-- one row per buff; changing an option touches that row only
+-- ============================================================
 function Muteki_setting_frame_init()
+    if not g.muteki_settings then
+        Muteki_load_settings()
+    end
+    local c = g.muteki_ui
+    local etc = g.muteki_settings.etc
     local settings = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. "muteki_settings", 0, 50, 0, 0)
     AUTO_CAST(settings)
-    settings:SetSkinName("test_frame_low")
-    settings:Resize(600, 1005)
+    -- 내용이 많은 큰 창이라 반투명으로는 안 읽힌다 → **불투명 테마**(테마 §11-c):
+    -- 프레임은 불투명한 클라 패널, 내용 상자는 진한 검정, 제목 상자는 None
+    -- a big information window gets the opaque theme
+    settings:SetSkinName("test_frame_midle_light")
+    settings:SetTitleBarSkin("None")
+    -- 창 높이를 화면에 맞춘다. 예전에는 1005 고정이라 낮은 해상도에서 아래가 잘렸다
+    local h = (tonumber(ui.GetClientInitialHeight()) or 1080) - 60
+    if h > 1005 then
+        h = 1005
+    elseif h < 520 then
+        h = 520
+    end
+    settings:Resize(c.w, h)
     settings:SetGravity(ui.LEFT, ui.TOP)
     settings:SetOffset(0, 30)
     settings:SetLayerLevel(999)
-    local title_gb = settings:CreateOrGetControl("groupbox", "title_gb", 0, 0, 600, 110)
-    AUTO_CAST(title_gb)
-    title_gb:SetSkinName("test_frame_top")
-    local title_text = title_gb:CreateOrGetControl("richtext", "title_text", 0, 0, ui.CENTER_HORZ, ui.TOP, 0, 15, 0, 0)
-    AUTO_CAST(title_text);
-    title_text:SetText('{ol}{s28}MUTEKI Settings')
-    local x = 0
-    local buff_time = title_gb:CreateOrGetControl('richtext', 'buff_time', 15, 60, 100, 30)
-    AUTO_CAST(buff_time)
-    buff_time:SetText(muteki_trans('buff_time'))
-    x = buff_time:GetWidth() + 15
-    local buff_time_edit = title_gb:CreateOrGetControl('edit', 'buff_time_edit', x, 60, 60, 20)
-    AUTO_CAST(buff_time_edit)
-    buff_time_edit:SetNumberMode(1)
-    buff_time_edit:SetFontName("white_16_ol")
-    buff_time_edit:SetText(g.muteki_settings.etc.hide_time)
-    buff_time_edit:SetTextAlign("center", "top")
-    buff_time_edit:SetTypingScp("Muteki_change_settings")
-    buff_time_edit:SetEventScript(ui.ENTERKEY, 'Muteki_change_settings')
-    x = x + buff_time_edit:GetWidth() + 20
-    local layer = title_gb:CreateOrGetControl('richtext', 'layer', x, 60, 10, 30)
-    AUTO_CAST(layer)
-    layer:SetText(muteki_trans('layer_lv'))
-    x = x + layer:GetWidth()
-    local layer_edit = title_gb:CreateOrGetControl('edit', 'layer_edit', x, 60, 50, 20)
-    AUTO_CAST(layer_edit)
-    layer_edit:SetNumberMode(1)
-    layer_edit:SetFontName("white_16_ol")
-    layer_edit:SetText(g.muteki_settings.etc.layer_lv or 80)
-    layer_edit:SetTextAlign("center", "top")
-    layer_edit:SetTypingScp("Muteki_change_settings")
-    layer_edit:SetEventScript(ui.ENTERKEY, 'Muteki_change_settings')
-    x = 0
-    local mode = title_gb:CreateOrGetControl('richtext', 'mode', 15, 85, 10, 30)
-    AUTO_CAST(mode)
-    mode:SetText(muteki_trans('position_mode'))
-    x = mode:GetWidth() + 15
-    local mode_toggle = title_gb:CreateOrGetControl('picture', "mode_toggle", x, 80, 60, 25);
-    AUTO_CAST(mode_toggle)
-    local icon_name = "test_com_ability_on"
-    if g.muteki_settings.etc.mode == "fixed" then
-        icon_name = "test_com_ability_off"
-    end
-    mode_toggle:SetImage(icon_name)
-    mode_toggle:SetEnableStretch(1)
-    mode_toggle:EnableHitTest(1)
-    mode_toggle:SetTextTooltip(muteki_trans("mode_desc"))
-    mode_toggle:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
-    x = x + mode_toggle:GetWidth() + 10
-    local move = title_gb:CreateOrGetControl('richtext', 'move', x, 85, 10, 30)
-    AUTO_CAST(move)
-    move:SetText(muteki_trans('frame_lock'))
-    x = x + move:GetWidth()
-    local move_toggle = title_gb:CreateOrGetControl('picture', "move_toggle", x, 80, 60, 25);
-    AUTO_CAST(move_toggle)
-    local icon_name = "test_com_ability_on"
-    if g.muteki_settings.etc.lock == 1 then
-        icon_name = "test_com_ability_off"
-    end
-    move_toggle:SetImage(icon_name)
-    move_toggle:SetEnableStretch(1)
-    move_toggle:EnableHitTest(1)
-    move_toggle:SetTextTooltip(muteki_trans("lock_notice"))
-    move_toggle:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
-    x = x + move_toggle:GetWidth() + 10
-    local rotate = title_gb:CreateOrGetControl('richtext', 'rotate', x, 85, 10, 30)
-    AUTO_CAST(rotate)
-    rotate:SetText(muteki_trans("icon_rotate"))
-    x = x + rotate:GetWidth()
-    local rotate_toggle = title_gb:CreateOrGetControl('picture', "rotate_toggle", x, 80, 60, 25);
-    AUTO_CAST(rotate_toggle)
-    local icon_name = "test_com_ability_on"
-    if g.muteki_settings.etc.rotate ~= 1 then
-        icon_name = "test_com_ability_off"
-    end
-    rotate_toggle:SetImage(icon_name)
-    rotate_toggle:SetEnableStretch(1)
-    rotate_toggle:EnableHitTest(1)
-    rotate_toggle:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
-    local add = title_gb:CreateOrGetControl("button", "add", 530, 80, 50, 30)
-    AUTO_CAST(add)
-    add:SetSkinName("test_cardtext_btn")
-    add:SetText("{ol}" .. "Add")
-    add:SetTextTooltip(muteki_trans("add_new"))
-    add:SetEventScript(ui.LBUTTONUP, "Muteki_buff_list_open")
-    local close = title_gb:CreateOrGetControl("button", "close", 0, 0, 25, 25)
+    -- 전부 body 한 상자 안에 둔다 → 다시 열 때 이것만 비우면 된다
+    local body = settings:CreateOrGetControl("groupbox", "body", 0, 0, c.w, h)
+    AUTO_CAST(body)
+    body:SetSkinName("None")
+    body:RemoveAllChild()
+    g.muteki_rows = {}
+    g.muteki_open_rows = g.muteki_open_rows or {}
+    local inner_w = c.w - c.pad * 2
+    local center_y = math.floor(c.title_line_y / 2)
+    -- 제목 띠(테마 §3-b): 제목과 닫기 X 의 중심이 같은 선
+    local title_text = body:CreateOrGetControl("richtext", "title_text", c.pad, center_y - 12, 400, 24)
+    AUTO_CAST(title_text)
+    title_text:SetText("{ol}{s22}" .. muteki_trans("title"))
+    local close = body:CreateOrGetControl("picture", "close", c.w - c.pad - 24, center_y - 12, 24, 24)
     AUTO_CAST(close)
     close:SetImage("testclose_button")
-    close:SetGravity(ui.RIGHT, ui.TOP)
+    close:SetEnableStretch(1)
+    close:Resize(24, 24) -- SetImage 가 크기를 원본으로 되돌린다
+    close:EnableHitTest(1)
     close:SetEventScript(ui.LBUTTONUP, "Muteki_setting_frame_close")
-    local gb = settings:CreateOrGetControl("groupbox", "gb", 10, 110, 580, settings:GetHeight() - 120)
+    local title_line = body:CreateOrGetControl("labelline", "title_line", c.pad, c.title_line_y, inner_w, 3)
+    AUTO_CAST(title_line)
+    title_line:SetSkinName("labelline2")
+    local y = c.title_line_y + 10
+    -- 위치
+    local trace_check = body:CreateOrGetControl("checkbox", "trace_check", c.pad, y, 260, 26)
+    AUTO_CAST(trace_check)
+    trace_check:SetText(muteki_trans("trace_check"))
+    trace_check:SetCheck(etc.mode == "fixed" and 0 or 1)
+    trace_check:SetTextTooltip(muteki_trans("trace_tip"))
+    trace_check:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
+    local pos_btn = body:CreateOrGetControl("button", "pos_btn", c.w - c.pad - 150, y - 2, 150, 28)
+    AUTO_CAST(pos_btn)
+    pos_btn:SetSkinName("test_cardtext_btn")
+    pos_btn:SetText("{ol}{s13}" .. muteki_trans(g.muteki_pos_mode and "pos_btn_done" or "pos_btn"))
+    pos_btn:SetTextTooltip(muteki_trans("pos_tip"))
+    pos_btn:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
+    y = y + 32
+    -- 숨김 기준
+    local hide_edit = body:CreateOrGetControl('edit', 'hide_edit', c.pad, y, 60, 26)
+    AUTO_CAST(hide_edit)
+    hide_edit:SetNumberMode(1)
+    hide_edit:SetFontName("white_16_ol")
+    hide_edit:SetText(tostring(etc.hide_time))
+    hide_edit:SetTextAlign("center", "center")
+    hide_edit:SetTypingScp("Muteki_change_settings")
+    hide_edit:SetEventScript(ui.ENTERKEY, 'Muteki_change_settings')
+    local hide_label = body:CreateOrGetControl('richtext', 'hide_label', c.pad + 68, y + 4, 300, 20)
+    AUTO_CAST(hide_label)
+    hide_label:SetText(muteki_trans('hide_label'))
+    local adv_btn = body:CreateOrGetControl("button", "adv_btn", c.w - c.pad - 150, y - 1, 150, 28)
+    AUTO_CAST(adv_btn)
+    adv_btn:SetSkinName("test_cardtext_btn")
+    adv_btn:SetText("{ol}{s13}" .. muteki_trans(g.muteki_adv_open and "adv_close" or "adv_open"))
+    adv_btn:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
+    y = y + 32
+    -- 고급 설정(레이어 · 회전) — 거의 안 만지는 것이라 접어 둔다
+    if g.muteki_adv_open then
+        local layer_edit = body:CreateOrGetControl('edit', 'layer_edit', c.pad, y, 60, 26)
+        AUTO_CAST(layer_edit)
+        layer_edit:SetNumberMode(1)
+        layer_edit:SetFontName("white_16_ol")
+        layer_edit:SetText(tostring(etc.layer_lv))
+        layer_edit:SetTextAlign("center", "center")
+        layer_edit:SetTypingScp("Muteki_change_settings")
+        layer_edit:SetEventScript(ui.ENTERKEY, 'Muteki_change_settings')
+        local layer = body:CreateOrGetControl('richtext', 'layer', c.pad + 68, y + 4, 120, 20)
+        AUTO_CAST(layer)
+        layer:SetText(muteki_trans('layer_lv'))
+        local rotate_check = body:CreateOrGetControl("checkbox", "rotate_check", c.pad + 240, y, 320, 26)
+        AUTO_CAST(rotate_check)
+        rotate_check:SetText(muteki_trans("icon_rotate"))
+        rotate_check:SetCheck(etc.rotate == 1 and 1 or 0)
+        rotate_check:SetEventScript(ui.LBUTTONUP, "Muteki_change_settings")
+        y = y + 32
+    end
+    local sep1 = body:CreateOrGetControl("labelline", "sep1", c.pad, y + 2, inner_w, 3)
+    AUTO_CAST(sep1)
+    sep1:SetSkinName("labelline2")
+    y = y + 12
+    -- 지금 걸려 있는 버프
+    local cur_label = body:CreateOrGetControl('richtext', 'cur_label', c.pad, y, inner_w, 20)
+    AUTO_CAST(cur_label)
+    cur_label:SetText("{ol}" .. muteki_trans('cur_label'))
+    y = y + 24
+    local cur_gb = body:CreateOrGetControl("groupbox", "cur_gb", c.pad, y, inner_w, 84)
+    AUTO_CAST(cur_gb)
+    cur_gb:SetSkinName("blackbox_op_50")
+    y = y + 84 + 6
+    local sep2 = body:CreateOrGetControl("labelline", "sep2", c.pad, y + 2, inner_w, 3)
+    AUTO_CAST(sep2)
+    sep2:SetSkinName("labelline2")
+    y = y + 12
+    -- 등록한 버프
+    local list_label = body:CreateOrGetControl('richtext', 'list_label', c.pad, y + 5, 300, 20)
+    AUTO_CAST(list_label)
+    local search_btn = body:CreateOrGetControl("button", "search_btn", c.w - c.pad - 180, y, 180, 28)
+    AUTO_CAST(search_btn)
+    search_btn:SetSkinName("test_cardtext_btn")
+    search_btn:SetText("{ol}{s13}" .. muteki_trans("search_btn"))
+    search_btn:SetEventScript(ui.LBUTTONUP, "Muteki_buff_list_open")
+    y = y + 34
+    local gb = body:CreateOrGetControl("groupbox", "gb", c.pad, y, inner_w, h - y - 40)
     AUTO_CAST(gb)
-    gb:SetSkinName("bg")
-    gb:RemoveAllChild()
-    Muteki_setting_gbox_init(settings, gb)
+    gb:SetSkinName("blackbox_op_50")
+    local foot_hint = body:CreateOrGetControl('richtext', 'foot_hint', c.pad, h - 30, inner_w, 20)
+    AUTO_CAST(foot_hint)
+    foot_hint:SetText(muteki_trans('foot_hint'))
+    for _, buff_id in ipairs(Muteki_sorted_ids()) do
+        Muteki_row_draw(gb, buff_id)
+    end
+    Muteki_rows_layout(settings, true)
+    g.muteki_cur_sig = nil
+    Muteki_cur_strip(settings)
     settings:ShowWindow(1)
+    -- 버프가 걸리고 빠지는 것을 따라 "지금 걸려 있는 버프" 줄을 고친다(바뀌었을 때만 다시 그린다)
+    settings:StopUpdateScript("Muteki_cur_tick")
+    settings:RunUpdateScript("Muteki_cur_tick", 1.0)
 end
 
-function Muteki_setting_gbox_init(settings, gb)
-    local sorted_buff_list = {}
-    if g.muteki_settings.buff_list and type(g.muteki_settings.buff_list) == "table" then
-        for buff_id_str, buff_data in pairs(g.muteki_settings.buff_list) do
-            table.insert(sorted_buff_list, {
-                buff_id = tonumber(buff_id_str),
-                data = buff_data
-            })
-        end
+-- 위치 잡기 버튼 글자와 따라다니기 체크를 지금 상태에 맞춘다(창을 다시 만들지 않는다)
+function Muteki_settings_head_update()
+    local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
+    if not settings then
+        return
     end
-    table.sort(sorted_buff_list, function(a, b)
-        return a.buff_id < b.buff_id
-    end)
-    local index = 1
-    for i, entry in ipairs(sorted_buff_list) do
-        index = index + 1
-        local buff_id = entry.buff_id
-        local buff_data = entry.data
-        local buff_cls = GetClassByType('Buff', buff_id)
-        local list = gb:CreateOrGetControl('groupbox', 'list' .. buff_id, 5, 5 + 175 * (i - 1), 555, 175)
-        list:SetSkinName("market_listbase")
-        local buff_pic = list:CreateOrGetControl('picture', 'buff_pic', 95, 10, 30, 30)
-        AUTO_CAST(buff_pic)
-        buff_pic:SetEnableStretch(1)
-        if buff_cls and buff_cls.Icon then
-            local icon_name = 'icon_' .. buff_cls.Icon
-            if buff_cls.Icon == "None" then
-                icon_name = "icon_item_nothing"
+    local pos_btn = GET_CHILD_RECURSIVELY(settings, "pos_btn")
+    if pos_btn then
+        AUTO_CAST(pos_btn)
+        pos_btn:SetText("{ol}{s13}" .. muteki_trans(g.muteki_pos_mode and "pos_btn_done" or "pos_btn"))
+    end
+    local trace_check = GET_CHILD_RECURSIVELY(settings, "trace_check")
+    if trace_check then
+        AUTO_CAST(trace_check)
+        trace_check:SetCheck(g.muteki_settings.etc.mode == "fixed" and 0 or 1)
+    end
+end
+
+-- 등록한 버프 한 줄. 이 줄의 컨트롤만 지우고 다시 만든다(자리는 Muteki_rows_layout 이 잡는다)
+-- builds one buff row inside the scroll box; never touches the other rows
+function Muteki_row_draw(gb, buff_id)
+    local c = g.muteki_ui
+    local buff_id_str = tostring(buff_id)
+    local buff_data = g.muteki_settings.buff_list[buff_id_str]
+    if not buff_data then
+        return
+    end
+    local open = g.muteki_open_rows[buff_id_str] == true
+    local row = gb:CreateOrGetControl("groupbox", "row" .. buff_id_str, 6, 8, c.row_w, open and c.row_open_h or c.row_h)
+    AUTO_CAST(row)
+    -- 읽어야 하는 글자가 빽빽한 칸이다 → 한 단계 진한 검정(불투명 테마)
+    row:SetSkinName("blackbox_op_80")
+    row:RemoveAllChild()
+    g.muteki_rows[buff_id_str] = true
+    -- 패치로 없어진 버프도 줄은 그린다 — 지울 수 있어야 한다(점검 S3)
+    local buff_cls = GetClassByType('Buff', buff_id)
+    local image_name = "icon_item_nothing"
+    local buff_name
+    if buff_cls then
+        image_name = GET_BUFF_ICON_NAME(buff_cls)
+        if image_name == "icon_None" then
+            image_name = "icon_item_nothing"
+        end
+        buff_name = dictionary.ReplaceDicIDInCompStr(buff_cls.Name)
+    else
+        buff_name = string.format(muteki_trans("gone_buff"), buff_id_str)
+    end
+    local buff_pic = row:CreateOrGetControl('picture', 'buff_pic', 4, 3, 28, 28)
+    AUTO_CAST(buff_pic)
+    buff_pic:SetEnableStretch(1)
+    buff_pic:SetImage(image_name)
+    buff_pic:Resize(28, 28)
+    buff_pic:SetTextTooltip(string.format("{ol}%s{nl}ID %s", buff_name, buff_id_str))
+    local name_ctrl = row:CreateOrGetControl('richtext', 'buff_name', 38, 8, 150, 20)
+    AUTO_CAST(name_ctrl)
+    name_ctrl:SetText('{ol}{s14}{#DDDDDD}' .. buff_name)
+    if buff_cls then
+        -- 이름 바로 뒤에 번호를 작고 흐리게 붙인다(v1.0.31). 이름 칸 150px 을 둘이 나눠 쓴다:
+        -- **번호는 늘 다 보이고**, 안 들어가면 이름 쪽을 줄인다(전체 이름은 아이콘 툴팁에 있다).
+        -- 없어진 버프는 이름 자리에 이미 "ID n" 이 적혀 있으므로 번호를 또 붙이지 않는다
+        -- the dim ID sits right after the name; the name gives way, the ID never does
+        local id_ctrl = row:CreateOrGetControl('richtext', 'buff_id_text', 38, 10, 50, 16)
+        AUTO_CAST(id_ctrl)
+        id_ctrl:SetText('{ol}{s12}{#999999}(' .. buff_id_str .. ')')
+        id_ctrl:EnableHitTest(0)
+        local id_w = id_ctrl:GetTextWidth()
+        if not id_w or id_w <= 0 then
+            id_w = 12 + 8 * #buff_id_str
+        end
+        local name_max = 150 - id_w - 4
+        local name_w = name_ctrl:GetTextWidth()
+        if name_w and name_w > 0 and not string.find(buff_name, "{", 1, true) then
+            -- 폭을 잴 수 있으면 글자를 뒤에서부터 떼고 ".." 을 붙인다(글자 크기는 그대로)
+            local short = buff_name
+            while name_w > name_max and #short > 1 do
+                short = muteki_chop(short)
+                name_ctrl:SetText('{ol}{s14}{#DDDDDD}' .. short .. '..')
+                name_w = name_ctrl:GetTextWidth() or 0
             end
-            buff_pic:SetImage(icon_name)
-            buff_pic:SetTextTooltip(muteki_trans('delete_notice'))
-            buff_pic:SetEventScript(ui.RBUTTONUP, 'Muteki_delete_buff')
-            buff_pic:SetEventScriptArgString(ui.RBUTTONUP, buff_cls.Name)
-            buff_pic:SetEventScriptArgNumber(ui.RBUTTONUP, buff_id)
-            local buff_name = list:CreateOrGetControl('richtext', 'buff_name', 130, 15, 60, 30)
-            AUTO_CAST(buff_name)
-            buff_name:SetText('{#000000}' .. buff_cls.Name)
-            buff_name:SetTooltipType('buff')
-            buff_name:SetTooltipArg(buff_name, buff_id, 0)
-            local buff_edit = list:CreateOrGetControl('edit', 'buff_edit', 10, 10, 80, 30)
-            AUTO_CAST(buff_edit)
-            buff_edit:SetNumberMode(1)
-            buff_edit:SetFontName("white_16_ol")
-            buff_edit:SetText(buff_cls.ClassID)
-            buff_edit:SetTextAlign("center", "center")
-            buff_edit:SetTextTooltip(muteki_trans('function_notice'))
-            buff_edit:SetTypingScp("Muteki_add_buff")
-            buff_edit:SetEventScript(ui.ENTERKEY, 'Muteki_add_buff')
-            buff_edit:SetEventScriptArgString(ui.ENTERKEY, buff_id)
-        end
-        local circle = list:CreateOrGetControl('checkbox', 'circle', 10, 45, 200, 25)
-        AUTO_CAST(circle)
-        local circle_icon = buff_data.circle_icon
-        circle:SetCheck(circle_icon)
-        circle:SetText(muteki_trans('icon_mode'))
-        circle:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        circle:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        local not_notify = list:CreateOrGetControl('checkbox', 'not_notify', 10, 70, 200, 25)
-        AUTO_CAST(not_notify)
-        not_notify:SetCheck(buff_data.not_notify[g.cid])
-        not_notify:SetText(muteki_trans('not_notify'))
-        not_notify:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        not_notify:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        local pt_chat = list:CreateOrGetControl('checkbox', 'pt_chat', 10, 95, 200, 25)
-        AUTO_CAST(pt_chat)
-        pt_chat:SetCheck(buff_data.pt_chat)
-        pt_chat:SetText(muteki_trans('pt_chat'))
-        pt_chat:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        pt_chat:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        local nico_chat = list:CreateOrGetControl('checkbox', 'nico_chat', 10, 120, 200, 25)
-        AUTO_CAST(nico_chat)
-        nico_chat:SetCheck(buff_data.nico_chat)
-        nico_chat:SetText(muteki_trans('nico_chat'))
-        nico_chat:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        nico_chat:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        local effect = list:CreateOrGetControl('checkbox', 'effect', 270, 70, 200, 25)
-        AUTO_CAST(effect)
-        effect:SetCheck(buff_data.effect_check)
-        effect:SetText(muteki_trans('with_effect'))
-        effect:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        effect:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        local color_pic = list:CreateOrGetControl('picture', 'color_pic', 510, 10, 30, 25)
-        AUTO_CAST(color_pic)
-        color_pic:SetEnableStretch(1)
-        color_pic:SetImage("chat_color")
-        color_pic:SetColorTone(buff_data.color or g.muteki_default_color)
-        color_pic:SetTextTooltip(muteki_trans('color_tone'))
-        local color_tbl = {'FFFFFF00', -- [1] 黄色
-        'FFFFD700', -- [2] ゴールド
-        'FFFF4500', -- [3] オレンジ
-        'FF00FF00', -- [4] ライムグリーン
-        'FF008000', -- [5] 緑
-        'FF00BFFF', -- [6] スカイブルー
-        'FF0000FF', -- [7] 青
-        'FF800080', -- [8] 紫
-        "FFFF1493", -- [9] ピンク
-        "FFFF0000" -- [10] 赤
-        }
-        local color_box = list:CreateOrGetControl('groupbox', "color_box", 315, 45, 220, 25);
-        AUTO_CAST(color_box)
-        for i = 1, #color_tbl do
-            local color_value = color_tbl[i]
-            local color = color_box:CreateOrGetControl("picture", "color_" .. i, 20 * i, 0, 20, 25);
-            AUTO_CAST(color)
-            color:SetImage("chat_color")
-            color:SetColorTone(color_value)
-            color:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-            color:SetEventScriptArgString(ui.LBUTTONUP, color_value)
-            color:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
-        end
-        local color_edit = list:CreateOrGetControl('edit', 'color_edit', 405, 10, 100, 30)
-        AUTO_CAST(color_edit)
-        color_edit:SetFontName("white_16_ol")
-        color_edit:SetText("{ol}" .. buff_data.color or g.muteki_default_color)
-        color_edit:SetTextAlign("center", "center")
-        color_edit:SetTextTooltip(muteki_trans('color_notice'))
-        color_edit:SetNumberMode(0)
-        color_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
-        color_edit:SetEventScriptArgString(ui.ENTERKEY, buff_data.color or g.muteki_default_color)
-        color_edit:SetEventScriptArgNumber(ui.ENTERKEY, buff_id)
-        if buff_cls.OverBuff > 1 then
-            local count_display = list:CreateOrGetControl('checkbox', 'count_display', 270, 95, 200, 25)
-            AUTO_CAST(count_display)
-            count_display:SetCheck(buff_data.count_display)
-            count_display:SetText(muteki_trans('count_display'))
-            count_display:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-            count_display:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-        end
-        local x = 0
-        local xx = 0
-        local time_edit = list:CreateOrGetControl('edit', 'time_edit', 10, 145, 80, 25)
-        AUTO_CAST(time_edit)
-        time_edit:SetFontName("white_16_ol")
-        time_edit:SetTextAlign("center", "center")
-        time_edit:SetNumberMode(1)
-        local debuff_time = ""
-        local buff_time = ""
-        local current_buff_list = g.muteki_settings.buff_list[tostring(buff_id)]
-        if buff_cls.Group1 == "Debuff" or buff_cls.Group1 == "Deuff" then
-            if current_buff_list and current_buff_list.debuffs and current_buff_list.debuffs[g.cid] then
-                local d_manage = current_buff_list.debuffs[g.cid]
-                if d_manage.debuff_time and d_manage.debuff_time > 0 then
-                    debuff_time = d_manage.debuff_time
-                end
-            end
-            time_edit:SetText("{ol}" .. (debuff_time or ""))
-            time_edit:SetTextTooltip(muteki_trans('debuff_notice'))
-            time_edit:SetUserValue("SWITCH", "debuff")
-            time_edit:SetUserValue("BUFF_ID", buff_id)
-            time_edit:SetTypingScp("Muteki_setting_change")
-            time_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
-            time_edit:SetEventScriptArgString(ui.ENTERKEY, buff_id)
-            x = x + time_edit:GetWidth() + 15
-            local time = list:CreateOrGetControl('richtext', 'time', x, 147, 100, 25)
-            AUTO_CAST(time)
-            time:SetText(muteki_trans('debuff_time'))
-            x = x + time:GetWidth() + 10
         else
-            if current_buff_list and current_buff_list.buffs and current_buff_list.buffs[g.cid] then
-                local b_manage = current_buff_list.buffs[g.cid]
-                if b_manage.buff_time and b_manage.buff_time > 0 then
-                    buff_time = b_manage.buff_time
-                end
-            end
-            time_edit:SetText("{ol}" .. (buff_time or ""))
-            time_edit:SetTextTooltip(muteki_trans('buff_notice_cid'))
-            time_edit:SetUserValue("SWITCH", "buff")
-            time_edit:SetUserValue("BUFF_ID", buff_id)
-            time_edit:SetTypingScp("Muteki_setting_change")
-            time_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
-            time_edit:SetEventScriptArgString(ui.ENTERKEY, buff_id)
-            xx = xx + time_edit:GetWidth() + 15
-            local time = list:CreateOrGetControl('richtext', 'time', xx, 147, 100, 25)
-            AUTO_CAST(time)
-            time:SetText(muteki_trans('buff_time_cid'))
-            xx = xx + time:GetWidth() + 10
+            -- 못 재면 예전처럼 글자 크기를 줄여 맞춘다
+            name_ctrl:AdjustFontSizeByWidth(name_max)
+            name_w = name_ctrl:GetTextWidth()
         end
-        x = x >= xx and x or xx
-        if buff_time ~= "" or debuff_time ~= "" then
-            local skill_edit = list:CreateOrGetControl('edit', 'skill_edit', x, 145, 80, 25)
-            AUTO_CAST(skill_edit)
-            skill_edit:SetFontName("white_16_ol")
-            local skill_id = ""
-            if current_buff_list then
-                if current_buff_list.buffs and current_buff_list.buffs[g.cid] then
-                    local bm = current_buff_list.buffs[g.cid]
-                    if bm.skill_id and bm.skill_id > 0 then
-                        skill_id = bm.skill_id
-                    end
-                end
-                if current_buff_list.debuffs and current_buff_list.debuffs[g.cid] then
-                    local dm = current_buff_list.debuffs[g.cid]
-                    if dm.skill_id and dm.skill_id > 0 then
-                        skill_id = dm.skill_id
-                    end
-                end
-            end
-            skill_edit:SetTextTooltip(muteki_trans('skill_notice'))
-            skill_edit:SetTextAlign("center", "center")
-            skill_edit:SetNumberMode(1)
-            skill_edit:SetText("{ol}" .. skill_id)
-            skill_edit:SetUserValue("SWITCH", time_edit:GetUserValue("SWITCH"))
-            skill_edit:SetUserValue("BUFF_ID", buff_id)
-            skill_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
-            skill_edit:SetEventScriptArgString(ui.ENTERKEY, buff_id)
-            skill_edit:SetTypingScp("Muteki_setting_change")
-            x = x + skill_edit:GetWidth() + 5
-            local skill_text = list:CreateOrGetControl('richtext', 'skill_text', x, 147, 100, 25)
-            AUTO_CAST(skill_text)
-            skill_text:SetText(muteki_trans('skill_text'))
-            x = x + skill_text:GetWidth() + 5
-            local add = list:CreateOrGetControl("button", "add", x, 140, 40, 30)
-            AUTO_CAST(add)
-            add:SetSkinName("test_cardtext_btn")
-            add:SetText("{ol}{s13}" .. "Add")
-            add:SetTextTooltip(muteki_trans("add_new_skill"))
-            add:SetEventScript(ui.LBUTTONUP, "Muteki_skill_list_open")
-            add:SetEventScriptArgNumber(ui.LBUTTONUP, tonumber(buff_id))
+        if not name_w or name_w <= 0 or name_w > name_max then
+            name_w = name_max
         end
-        local end_sound = list:CreateOrGetControl('checkbox', 'end_sound', 270, 120, 200, 25)
-        AUTO_CAST(end_sound)
-        end_sound:SetCheck(buff_data.end_sound)
-        end_sound:SetText(muteki_trans('end_sound'))
-        end_sound:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
-        end_sound:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
+        id_ctrl:SetOffset(38 + name_w + 4, 10)
+    else
+        name_ctrl:AdjustFontSizeByWidth(150)
     end
-    local list = gb:CreateOrGetControl('groupbox', 'list' .. index, 5, 5 + 175 * (index - 1), 555, 175)
-    list:SetSkinName("market_listbase")
-    local buff_edit = list:CreateOrGetControl('edit', 'buff_edit', 10, 10, 80, 30)
-    AUTO_CAST(buff_edit)
-    buff_edit:SetNumberMode(1)
-    buff_edit:SetFontName("white_16_ol")
-    buff_edit:SetTextAlign("center", "center")
-    buff_edit:SetTextTooltip(muteki_trans('function_notice'))
-    buff_edit:SetEventScript(ui.ENTERKEY, 'Muteki_add_buff')
-    buff_edit:SetTextTooltip(muteki_trans('function_notice'))
-    buff_edit:SetTypingScp("Muteki_add_buff")
-    for i, entry in ipairs(sorted_buff_list) do
-        local buff_id = entry.buff_id
-        if g.muteki_cur_pos and tostring(buff_id) == g.muteki_cur_pos then
-            gb:SetScrollPos(155 * (i - 3))
-            local list = GET_CHILD(gb, "list" .. buff_id)
-            list:SetSkinName("test_skin_01") -- monster_card_list
-            g.muteki_cur_pos = nil
+    if buff_cls then
+        name_ctrl:SetTooltipType('buff')
+        name_ctrl:SetTooltipArg(name_ctrl, buff_id, 0)
+    end
+    local mode_btn = row:CreateOrGetControl("button", "mode_btn", 194, 3, 60, 28)
+    AUTO_CAST(mode_btn)
+    mode_btn:SetSkinName("test_cardtext_btn")
+    mode_btn:SetText("{ol}{s13}" .. muteki_trans(buff_data.circle_icon == 1 and "mode_icon" or "mode_gauge"))
+    mode_btn:SetTextTooltip(muteki_trans("mode_tip"))
+    mode_btn:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
+    mode_btn:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+    -- 색: 지금 색(큰 칸) + 견본 10개. 견본에 없는 색(직접 넣은 코드)도 큰 칸에는 그대로 보인다
+    local cur_color = row:CreateOrGetControl('picture', 'cur_color', 262, 5, 22, 24)
+    AUTO_CAST(cur_color)
+    cur_color:SetEnableStretch(1)
+    cur_color:SetImage("chat_color")
+    cur_color:Resize(22, 24)
+    cur_color:SetColorTone(buff_data.color or g.muteki_default_color)
+    cur_color:SetTextTooltip(muteki_trans('color_tip'))
+    for i = 1, #g.muteki_colors do
+        local color_value = g.muteki_colors[i]
+        local color = row:CreateOrGetControl("picture", "color_" .. i, 290 + 16 * (i - 1), 8, 15, 18)
+        AUTO_CAST(color)
+        color:SetEnableStretch(1)
+        color:SetImage("chat_color")
+        color:Resize(15, 18)
+        color:SetColorTone(color_value)
+        color:EnableHitTest(1)
+        color:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
+        color:SetEventScriptArgString(ui.LBUTTONUP, color_value)
+        color:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+    end
+    local adv_btn = row:CreateOrGetControl("button", "row_adv", 454, 3, 50, 28)
+    AUTO_CAST(adv_btn)
+    adv_btn:SetSkinName("test_cardtext_btn")
+    adv_btn:SetText("{ol}{s12}" .. muteki_trans(open and "row_adv_close" or "row_adv_open"))
+    adv_btn:SetTextTooltip(muteki_trans("row_adv_tip"))
+    adv_btn:SetEventScript(ui.LBUTTONUP, 'Muteki_row_toggle')
+    adv_btn:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+    local del_btn = row:CreateOrGetControl('picture', 'del_btn', 508, 5, 24, 24)
+    AUTO_CAST(del_btn)
+    del_btn:SetImage("testclose_button")
+    del_btn:SetEnableStretch(1)
+    del_btn:Resize(24, 24)
+    del_btn:EnableHitTest(1)
+    del_btn:SetTextTooltip(muteki_trans('del_tip'))
+    del_btn:SetEventScript(ui.LBUTTONUP, 'Muteki_delete_buff')
+    del_btn:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+    if not open then
+        return
+    end
+    -- 여기부터 [고급] 을 눌렀을 때만 보이는 5줄
+    local function add_check(name, x, line_y, key, checked, tip_key)
+        local check = row:CreateOrGetControl('checkbox', name, x, line_y, 250, 24)
+        AUTO_CAST(check)
+        check:SetCheck(checked and 1 or 0)
+        check:SetText(muteki_trans(key))
+        if tip_key then
+            check:SetTextTooltip(muteki_trans(tip_key))
         end
+        check:SetEventScript(ui.LBUTTONUP, 'Muteki_setting_change')
+        check:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+        return check
+    end
+    local line_y = c.row_h + 4
+    add_check("pt_chat", 8, line_y, "pt_chat", buff_data.pt_chat == 1, "pt_chat_tip")
+    add_check("nico_chat", 270, line_y, "nico_chat", buff_data.nico_chat == 1, "nico_tip")
+    line_y = line_y + 27
+    add_check("effect", 8, line_y, "with_effect", buff_data.effect_check == 1)
+    add_check("end_sound", 270, line_y, "end_sound", buff_data.end_sound == 1)
+    line_y = line_y + 27
+    add_check("not_notify", 8, line_y, "not_notify", buff_data.not_notify[g.cid] == 1)
+    -- 중첩되지 않는 버프에는 중첩 표시가 뜻이 없다
+    if buff_cls and (tonumber(buff_cls.OverBuff) or 0) > 1 then
+        add_check("count_display", 270, line_y, "count_display", buff_data.count_display == 1, "count_tip")
+    end
+    line_y = line_y + 29
+    -- 스킬 연동. 🔑 예전에는 시간을 먼저 넣어야 스킬 칸이 **나타났다**(1초 기다려야 했다) → 처음부터 둘 다 보인다
+    local type_key, time_key = Muteki_manage_keys(buff_id)
+    local entry, is_all = Muteki_manage_get(buff_data, type_key)
+    local skill_id = entry and tonumber(entry.skill_id) or 0
+    local time_val = entry and tonumber(entry[time_key]) or 0
+    local x = 8
+    local skill_text = row:CreateOrGetControl('richtext', 'skill_text', x, line_y + 3, 100, 20)
+    AUTO_CAST(skill_text)
+    skill_text:SetText(muteki_trans('skill_text'))
+    skill_text:SetTextTooltip(muteki_trans('skill_notice'))
+    x = x + skill_text:GetWidth() + 6
+    local skill_edit = row:CreateOrGetControl('edit', 'skill_edit', x, line_y, 80, 24)
+    AUTO_CAST(skill_edit)
+    skill_edit:SetFontName("white_16_ol")
+    skill_edit:SetTextAlign("center", "center")
+    skill_edit:SetNumberMode(1)
+    skill_edit:SetText(skill_id > 0 and tostring(skill_id) or "") -- ⚠️ edit 에 서식 태그 금지(엔터 시 값이 깨진다)
+    skill_edit:SetTextTooltip(muteki_trans('skill_notice'))
+    skill_edit:SetUserValue("BUFF_ID", buff_id_str)
+    skill_edit:SetTypingScp("Muteki_setting_change")
+    skill_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
+    x = x + 80 + 4
+    local skill_find = row:CreateOrGetControl("button", "skill_find", x, line_y - 2, 54, 28)
+    AUTO_CAST(skill_find)
+    skill_find:SetSkinName("test_cardtext_btn")
+    skill_find:SetText("{ol}{s13}" .. muteki_trans("skill_find"))
+    skill_find:SetEventScript(ui.LBUTTONUP, "Muteki_skill_list_open")
+    skill_find:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+    x = x + 54 + 16
+    local time_text = row:CreateOrGetControl('richtext', 'time_text', x, line_y + 3, 100, 20)
+    AUTO_CAST(time_text)
+    time_text:SetText(muteki_trans('time_text'))
+    time_text:SetTextTooltip(muteki_trans('skill_notice'))
+    x = x + time_text:GetWidth() + 6
+    local time_edit = row:CreateOrGetControl('edit', 'time_edit', x, line_y, 60, 24)
+    AUTO_CAST(time_edit)
+    time_edit:SetFontName("white_16_ol")
+    time_edit:SetTextAlign("center", "center")
+    time_edit:SetNumberMode(1)
+    time_edit:SetText(time_val > 0 and tostring(time_val) or "") -- ⚠️ edit 에 서식 태그 금지
+    time_edit:SetTextTooltip(muteki_trans('skill_notice'))
+    time_edit:SetUserValue("BUFF_ID", buff_id_str)
+    time_edit:SetTypingScp("Muteki_setting_change")
+    time_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
+    line_y = line_y + 29
+    add_check("all_chars", 8, line_y, "all_chars", is_all, "all_tip")
+    local color_text = row:CreateOrGetControl('richtext', 'color_text', 270, line_y + 3, 100, 20)
+    AUTO_CAST(color_text)
+    color_text:SetText(muteki_trans('color_code'))
+    local color_edit = row:CreateOrGetControl('edit', 'color_edit', 270 + color_text:GetWidth() + 6, line_y, 100, 24)
+    AUTO_CAST(color_edit)
+    color_edit:SetFontName("white_16_ol")
+    color_edit:SetText(tostring(buff_data.color or g.muteki_default_color))
+    color_edit:SetTextAlign("center", "center")
+    color_edit:SetTextTooltip(muteki_trans('color_notice'))
+    color_edit:SetNumberMode(0)
+    color_edit:SetEventScript(ui.ENTERKEY, 'Muteki_setting_change')
+    color_edit:SetEventScriptArgNumber(ui.ENTERKEY, buff_id)
+end
+
+-- 줄들의 자리만 다시 잡는다(컨트롤은 만들지 않는다). 펼치기/접기 · 추가 · 삭제 뒤에 부른다.
+-- 스크롤은 같은 상자에서 읽은 값을 그대로 되돌린다 — 단위를 몰라도 같은 자리다(테마 §8-b)
+-- repositions the rows only; the scroll offset is read and restored on the same box
+function Muteki_rows_layout(settings, to_top)
+    local c = g.muteki_ui
+    local gb = GET_CHILD_RECURSIVELY(settings, "gb")
+    if not gb then
+        return
+    end
+    AUTO_CAST(gb)
+    local scroll_pos = to_top and 0 or gb:GetScrollCurPos()
+    local ids = Muteki_sorted_ids()
+    local y = 8
+    for _, buff_id in ipairs(ids) do
+        local row = GET_CHILD(gb, "row" .. buff_id)
+        if row then
+            AUTO_CAST(row)
+            local row_h = g.muteki_open_rows[tostring(buff_id)] and c.row_open_h or c.row_h
+            row:Resize(c.row_w, row_h)
+            row:SetOffset(6, y)
+            y = y + row_h + 2
+        end
+    end
+    if #ids == 0 then
+        local empty_hint = gb:CreateOrGetControl('richtext', 'empty_hint', 16, 16, c.row_w - 20, 120)
+        AUTO_CAST(empty_hint)
+        empty_hint:SetText("{ol}{s15}" .. muteki_trans('empty_hint'))
+    else
+        gb:RemoveChild("empty_hint")
+    end
+    local list_label = GET_CHILD_RECURSIVELY(settings, "list_label")
+    if list_label then
+        AUTO_CAST(list_label)
+        list_label:SetText("{ol}" .. string.format(muteki_trans('list_label'), #ids))
+    end
+    gb:UpdateData()
+    gb:SetScrollPos(scroll_pos or 0)
+    gb:InvalidateScrollBar()
+end
+
+-- 등록 목록이 바뀌었다(추가 · 삭제) → 설정창이 열려 있으면 그 줄만 넣거나 뺀다
+function Muteki_settings_sync()
+    local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
+    if not settings then
+        return
+    end
+    local gb = GET_CHILD_RECURSIVELY(settings, "gb")
+    if not gb then
+        return
+    end
+    AUTO_CAST(gb)
+    g.muteki_rows = g.muteki_rows or {}
+    g.muteki_open_rows = g.muteki_open_rows or {}
+    local gone = {}
+    for buff_id_str, _ in pairs(g.muteki_rows) do
+        if not g.muteki_settings.buff_list[buff_id_str] then
+            table.insert(gone, buff_id_str)
+        end
+    end
+    for _, buff_id_str in ipairs(gone) do
+        gb:RemoveChild("row" .. buff_id_str)
+        g.muteki_rows[buff_id_str] = nil
+    end
+    for _, buff_id in ipairs(Muteki_sorted_ids()) do
+        if not g.muteki_rows[tostring(buff_id)] then
+            Muteki_row_draw(gb, buff_id)
+        end
+    end
+    Muteki_rows_layout(settings, false)
+    g.muteki_cur_sig = nil
+    Muteki_cur_strip(settings)
+end
+
+function Muteki_row_toggle(frame, ctrl, arg_str, buff_id)
+    local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
+    local buff_id_str = tostring(buff_id)
+    if not settings or not g.muteki_settings.buff_list[buff_id_str] then
+        return
+    end
+    local gb = GET_CHILD_RECURSIVELY(settings, "gb")
+    AUTO_CAST(gb)
+    g.muteki_open_rows[buff_id_str] = (not g.muteki_open_rows[buff_id_str]) and true or nil
+    Muteki_row_draw(gb, buff_id)
+    Muteki_rows_layout(settings, false)
+end
+
+-- "지금 걸려 있는 버프": 내 캐릭터의 버프를 아이콘으로 늘어놓는다. 등록한 것은 밑에 그 버프의 색 줄이 붙는다.
+-- 반환값 = 지금 상태를 나타내는 문자열(Muteki_cur_tick 이 바뀌었는지 볼 때 쓴다)
+-- the buffs on the character right now; a colored bar marks the registered ones
+-- 🔑 v1.0.31: 내 캐릭터에 걸린 버프를 훑는 부분을 떼어 냈다 — "내 버프 표시 조정" 설정창의
+--    "지금 걸려 있는 내 버프" 줄(My_buffs_control_cur_strip)이 같은 목록을 쓴다.
+--    Muteki_ 접두사를 쓰지 않는다: 그 접두사는 에러 가드가 감싸서 실패하면 nil 을 돌려준다
+-- the buffs on my character (icon-bearing, de-duplicated); shared with my_buffs_control
+function g.cur_buff_classes()
+    local list, seen = {}, {}
+    local my_handle = session.GetMyHandle()
+    local buff_count = info.GetBuffCount(my_handle)
+    for i = 0, buff_count - 1 do
+        local buff = info.GetBuffIndexed(my_handle, i)
+        local buff_id = buff and buff.buffID
+        if buff_id and not seen[buff_id] then
+            seen[buff_id] = true
+            local buff_cls = GetClassByType("Buff", buff_id)
+            -- 아이콘이 없는 버프는 눌러서 고를 수 없으므로 뺀다(이름 검색으로는 찾을 수 있다)
+            if buff_cls and GET_BUFF_ICON_NAME(buff_cls) ~= "icon_None" then
+                table.insert(list, {
+                    buff_id = buff_id,
+                    cls = buff_cls
+                })
+            end
+        end
+    end
+    return list
+end
+
+function Muteki_cur_list()
+    local list, parts = g.cur_buff_classes(), {}
+    for _, entry in ipairs(list) do
+        entry.data = g.muteki_settings.buff_list[tostring(entry.buff_id)]
+        table.insert(parts, entry.buff_id .. (entry.data and ("+" .. tostring(entry.data.color)) or "-"))
+    end
+    return list, table.concat(parts, ",")
+end
+
+function Muteki_cur_strip(settings)
+    local c = g.muteki_ui
+    local cur_gb = GET_CHILD_RECURSIVELY(settings, "cur_gb")
+    if not cur_gb then
+        return
+    end
+    AUTO_CAST(cur_gb)
+    local list, sig = Muteki_cur_list()
+    if g.muteki_cur_sig == sig then
+        return
+    end
+    g.muteki_cur_sig = sig
+    local keep = 0
+    pcall(function()
+        keep = math.max(0, math.floor(tonumber(cur_gb:GetScrollCurPos()) or 0))
+    end)
+    cur_gb:RemoveAllChild()
+    if #list == 0 then
+        local none = cur_gb:CreateOrGetControl('richtext', 'cur_none', 12, 30, 400, 20)
+        AUTO_CAST(none)
+        none:SetText("{ol}" .. muteki_trans('cur_none'))
+        return
+    end
+    for i, entry in ipairs(list) do
+        local col = (i - 1) % c.cur_cols
+        local line = math.floor((i - 1) / c.cur_cols)
+        local x = 8 + col * c.cur_step
+        local y = 6 + line * 38
+        local pic = cur_gb:CreateOrGetControl('picture', 'cur_' .. entry.buff_id, x, y, 32, 32)
+        AUTO_CAST(pic)
+        pic:SetEnableStretch(1)
+        pic:SetImage(GET_BUFF_ICON_NAME(entry.cls))
+        pic:Resize(32, 32)
+        pic:EnableHitTest(1)
+        local buff_name = dictionary.ReplaceDicIDInCompStr(entry.cls.Name)
+        -- 이름 뒤에 번호(v1.0.31). 둘째 줄은 muteki_trans 가 자기 색으로 시작하므로 흐린 색이 번지지 않는다
+        pic:SetTextTooltip(string.format("{ol}%s {#999999}(%s){nl}%s", buff_name, tostring(entry.buff_id),
+            muteki_trans(entry.data and "cur_tip_del" or "cur_tip_add")))
+        pic:SetEventScript(ui.LBUTTONUP, 'Muteki_cur_click')
+        pic:SetEventScriptArgNumber(ui.LBUTTONUP, entry.buff_id)
+        if entry.data then
+            local mark = cur_gb:CreateOrGetControl('picture', 'cur_mark_' .. entry.buff_id, x, y + 32, 32, 4)
+            AUTO_CAST(mark)
+            mark:SetEnableStretch(1)
+            mark:SetImage("fullwhite")
+            mark:Resize(32, 4)
+            mark:SetColorTone(entry.data.color or g.muteki_default_color)
+            mark:EnableHitTest(0)
+        end
+    end
+    -- 다시 그려도 스크롤 제자리(새 상자는 맨 위) / keep the scroll offset across the redraw (top for a new box)
+    pcall(function()
+        if keep > 0 then
+            cur_gb:UpdateData()
+        end
+        cur_gb:SetScrollPos(keep)
+        if keep > 0 then
+            cur_gb:InvalidateScrollBar()
+        end
+    end)
+end
+
+function Muteki_cur_tick(settings)
+    Muteki_cur_strip(settings)
+    return 1
+end
+
+function Muteki_cur_click(frame, ctrl, arg_str, buff_id)
+    buff_id = tonumber(buff_id)
+    if not buff_id then
+        return
+    end
+    if g.muteki_settings.buff_list[tostring(buff_id)] then
+        Muteki_delete_buff(frame, ctrl, "", buff_id)
+    else
+        Muteki_register_buff(buff_id)
     end
 end
 
+-- 숫자 칸(숨김 기준 · 레이어): 입력이 1초 멈추면 적용한다. 창은 다시 만들지 않는다 —
+-- 예전에는 여기서 전체를 다시 그려 입력 중인 칸의 포커스가 빠졌다(점검 S5)
 function Muteki_change_settings_edit(ctrl)
     local config_map = {
-        buff_time_edit = {
+        hide_edit = {
             key = "hide_time",
-            default = 300,
             msg_key = "hide_sec"
         },
         layer_edit = {
             key = "layer_lv",
-            default = 80,
             msg_key = "layer_notice"
         }
     }
+    AUTO_CAST(ctrl)
     local config = config_map[ctrl:GetName()]
-    if not config then
-        return
-    end
     local val = tonumber(ctrl:GetText())
-    if val then
-        g.muteki_settings.etc[config.key] = val
-        ui.SysMsg(string.format(muteki_trans(config.msg_key), val))
-        Muteki_save_settings()
-        Muteki_setting_frame_init()
+    if not config or not val or val < 0 or g.muteki_settings.etc[config.key] == val then
+        return 0
+    end
+    g.muteki_settings.etc[config.key] = val
+    ui.SysMsg(string.format(muteki_trans(config.msg_key), val))
+    Muteki_save_settings()
+    if config.key == "layer_lv" then
         Muteki_buff_frame_init()
-        Muteki_refresh_active_buffs()
-    else
-        g.muteki_settings.etc[config.key] = config.default
     end
     return 0
 end
 
 function Muteki_change_settings(frame, ctrl, str, num)
     local ctrl_name = ctrl:GetName()
-    if ctrl_name == "buff_time_edit" or ctrl_name == "layer_edit" then
+    local etc = g.muteki_settings.etc
+    if ctrl_name == "hide_edit" or ctrl_name == "layer_edit" then
+        ctrl:StopUpdateScript("Muteki_change_settings_edit")
         ctrl:RunUpdateScript("Muteki_change_settings_edit", 1.0)
         return
-    elseif ctrl_name == "mode_toggle" then
-        if g.muteki_settings.etc.mode == "fixed" then
-            g.muteki_settings.etc.mode = "trace"
-        else
-            g.muteki_settings.etc.mode = "fixed"
+    elseif ctrl_name == "pos_btn" then
+        Muteki_pos_toggle()
+        return
+    elseif ctrl_name == "adv_btn" then
+        g.muteki_adv_open = (not g.muteki_adv_open) and true or nil
+        Muteki_setting_frame_init()
+        return
+    elseif ctrl_name == "trace_check" then
+        AUTO_CAST(ctrl)
+        etc.mode = (ctrl:IsChecked() == 1) and "trace" or "fixed"
+        if etc.mode == "trace" and g.muteki_pos_mode then
+            -- 따라다니게 하면 자리를 잡을 이유가 없다 → 위치 잡기를 끝낸다(자리는 저장한다)
+            Muteki_pos_toggle()
+            etc.mode = "trace"
         end
-    elseif ctrl_name == "move_toggle" then
-        if g.muteki_settings.etc.lock == 1 then
-            g.muteki_settings.etc.lock = 0
-        else
-            g.muteki_settings.etc.lock = 1
-        end
-    elseif ctrl_name == "rotate_toggle" then
-        if g.muteki_settings.etc.rotate == 1 then
-            g.muteki_settings.etc.rotate = 0
-        else
-            g.muteki_settings.etc.rotate = 1
-        end
+        Muteki_save_settings()
+        Muteki_buff_frame_init()
+        Muteki_settings_head_update()
+    elseif ctrl_name == "rotate_check" then
+        AUTO_CAST(ctrl)
+        etc.rotate = ctrl:IsChecked()
+        Muteki_save_settings()
+        -- 회전은 아이콘을 만들 때 걸린다 → 떠 있는 것을 다시 그린다(알림 없이)
+        Muteki_refresh_active_buffs()
     end
+end
+
+-- 수동 시간 · 스킬 연동 값을 쓴다. field = "time" | "skill".
+-- 캐릭터 칸이 있으면 거기에, 없으면 계정 공통(all)에 쓴다 — 처음 넣는 값은 계정 공통이 된다
+-- writes to the character's own entry when it has one, otherwise to the account-wide one
+function Muteki_manage_set(buff_id_str, field, val)
+    local buff_data = g.muteki_settings.buff_list[buff_id_str]
+    if not buff_data then
+        return
+    end
+    local type_key, time_key = Muteki_manage_keys(buff_id_str)
+    if type(buff_data[type_key]) ~= "table" then
+        buff_data[type_key] = {}
+    end
+    local entry = Muteki_manage_get(buff_data, type_key)
+    if not entry then
+        entry = {}
+        buff_data[type_key].all = entry
+    end
+    if field == "skill" then
+        entry.skill_id = val
+    else
+        entry[time_key] = val
+    end
+    Muteki_skill_list()
     Muteki_save_settings()
-    Muteki_setting_frame_init()
-    Muteki_buff_frame_init()
-    Muteki_refresh_active_buffs()
 end
 
 function Muteki_setting_change_edit(ctrl)
-    local switch = ctrl:GetUserValue("SWITCH")
+    AUTO_CAST(ctrl)
     local buff_id_str = ctrl:GetUserValue("BUFF_ID")
     local ctrl_name = ctrl:GetName()
-    local input_val = tonumber(ctrl:GetText())
-    local type_key = (switch == "debuff") and "debuffs" or "buffs"
-    local setting_entry = g.muteki_settings.buff_list[buff_id_str]
-    if not setting_entry[type_key][g.cid] then
-        setting_entry[type_key][g.cid] = {}
+    local text = ctrl:GetText()
+    local input_val = tonumber(text)
+    if not g.muteki_settings.buff_list[buff_id_str] then
+        return 0
     end
-    local target_data = setting_entry[type_key][g.cid]
+    -- ⚠️ 틀린 값이어도 칸의 글자는 지우지 않는다(입력하다 멈춘 것일 수 있다). 저장되는 값만 0 이 된다
     if ctrl_name == "skill_edit" then
-        if input_val then
-            local skill_cls = GetClassByType("Skill", input_val)
-            if skill_cls then
-                target_data.skill_id = input_val
-                ui.SysMsg(string.format(muteki_trans("skill_set"), skill_cls and skill_cls.Name or input_val))
-            else
-                ctrl:SetText("")
-                target_data.skill_id = 0
-            end
+        local skill_cls = input_val and input_val > 0 and GetClassByType("Skill", input_val)
+        if skill_cls then
+            Muteki_manage_set(buff_id_str, "skill", input_val)
+            ui.SysMsg(string.format(muteki_trans("skill_set"), skill_cls.Name))
         else
-            ctrl:SetText("")
-            target_data.skill_id = 0
+            Muteki_manage_set(buff_id_str, "skill", 0)
+            if text ~= nil and text ~= "" then
+                ui.SysMsg(muteki_trans("skill_bad"))
+            end
         end
     else
-        local time_key = (switch == "debuff") and "debuff_time" or "buff_time"
-        target_data[time_key] = input_val or 0
-        if not input_val then
-            ctrl:SetText("")
-        end
-        ui.SysMsg(string.format(muteki_trans("debuff_manage_set"), target_data[time_key]))
+        local time_val = (input_val and input_val > 0) and input_val or 0
+        Muteki_manage_set(buff_id_str, "time", time_val)
+        ui.SysMsg(string.format(muteki_trans("time_set"), time_val))
     end
-    Muteki_skill_list()
-    Muteki_setting_frame_init()
-    Muteki_save_settings()
-    Muteki_refresh_active_buffs()
     return 0
 end
 
+-- 등록한 버프 줄의 컨트롤이 전부 여기로 온다. **그 컨트롤과 화면의 그 버프만** 고친다
+-- every control of a buff row lands here; only that control and that buff are updated
 function Muteki_setting_change(frame, ctrl, arg_str, arg_num)
     local ctrl_name = ctrl:GetName()
-    local buff_id = arg_num
-    local buff_id_str = tostring(buff_id)
-    local not_notify = {}
-    if ctrl_name == "circle" then
-        g.muteki_settings.buff_list[arg_str].circle_icon = ctrl:IsChecked()
-    elseif ctrl_name == "not_notify" then
-        g.muteki_settings.buff_list[arg_str].not_notify[g.cid] = ctrl:IsChecked()
-    elseif ctrl_name == "pt_chat" then
-        g.muteki_settings.buff_list[arg_str].pt_chat = ctrl:IsChecked()
-    elseif ctrl_name == "nico_chat" then
-        g.muteki_settings.buff_list[arg_str].nico_chat = ctrl:IsChecked()
-    elseif ctrl_name == "effect" then
-        g.muteki_settings.buff_list[arg_str].effect_check = ctrl:IsChecked()
-    elseif ctrl_name == "count_display" then
-        g.muteki_settings.buff_list[arg_str].count_display = ctrl:IsChecked()
-    elseif ctrl_name == "end_sound" then
-        g.muteki_settings.buff_list[arg_str].end_sound = ctrl:IsChecked()
-    elseif ctrl_name == "color_edit" then
-        local color_text = ctrl:GetText()
-        if string.len(color_text) ~= 8 then
-            ctrl:SetText(g.muteki_settings.buff_list[buff_id_str].color)
-            ui.SysMsg(muteki_trans("color_notice"))
-            return
-        end
-        g.muteki_settings.buff_list[buff_id_str].color = color_text
-    elseif string.find(ctrl_name, "color_") then
-        g.muteki_settings.buff_list[buff_id_str].color = arg_str
-    elseif ctrl_name == "time_edit" or ctrl_name == "skill_edit" then
+    if ctrl_name == "time_edit" or ctrl_name == "skill_edit" then
+        -- 타이핑 스크립트는 인수 없이 온다 → 버프 ID 는 칸의 UserValue 에서 읽는다
+        ctrl:StopUpdateScript("Muteki_setting_change_edit")
         ctrl:RunUpdateScript("Muteki_setting_change_edit", 1.0)
         return
     end
-    Muteki_setting_frame_init()
-    Muteki_save_settings()
-    Muteki_refresh_active_buffs()
-end
-
-function Muteki_add_buff_msg(frame, ctrl, cls_name, buff_id)
-    local yes_scp = string.format("Muteki_add_buff('','%s','%s','')", ctrl:GetName(), buff_id)
-    local msg = string.format(muteki_trans('add_check'), cls_name)
-    ui.MsgBox(msg, yes_scp, "None")
-end
-
-function Muteki_add_buff_edit(ctrl)
-    local ctrl_name = ctrl:GetName()
-    local buff_id_str = ctrl:GetText()
-    local buff_id = tonumber(buff_id_str)
-    if buff_id and (ctrl_name == "buff_edit" or ctrl_name == "id_edit") then
-        local buff_cls = GetClassByType("Buff", buff_id)
-        if buff_cls then
-            g.muteki_settings.buff_list[tostring(buff_id)] = {
-                circle_icon = 0,
-                effect_check = 0,
-                not_notify = {},
-                count_display = 0,
-                pt_chat = 0,
-                nico_chat = 0,
-                end_sound = "None",
-                color = "FFCCCC22",
-                buffs = {},
-                debuffs = {}
-            }
-            ui.SysMsg(string.format(muteki_trans("add_buff"), buff_cls.Name))
-            Muteki_save_settings()
-            g.muteki_cur_pos = ctrl:GetY()
-            Muteki_setting_frame_init()
+    local buff_id = tonumber(arg_num)
+    local buff_id_str = tostring(buff_id)
+    local buff_data = buff_id and g.muteki_settings.buff_list[buff_id_str]
+    if not buff_data then
+        return
+    end
+    AUTO_CAST(ctrl)
+    local row = ctrl:GetParent()
+    local redraw = false -- 화면에 떠 있는 그 버프를 다시 그려야 하는가
+    if ctrl_name == "mode_btn" then
+        buff_data.circle_icon = (buff_data.circle_icon == 1) and 0 or 1
+        ctrl:SetText("{ol}{s13}" .. muteki_trans(buff_data.circle_icon == 1 and "mode_icon" or "mode_gauge"))
+        redraw = true
+    elseif ctrl_name == "not_notify" then
+        if type(buff_data.not_notify) ~= "table" then
+            buff_data.not_notify = {}
         end
-    end
-    if ctrl_name == "id_edit" then
-        ctrl:SetText("")
-    end
-    Muteki_refresh_active_buffs()
-    return 0
-end
-
-function Muteki_add_buff(frame, ctrl, buff_id_str, num)
-    local ctrl_name = ""
-    if type(ctrl) == "string" then
-        ctrl_name = ctrl
-    else
-        ctrl_name = ctrl:GetName()
-    end
-    local buff_id_process = nil
-    if string.find(ctrl_name, "buff_set") then
-        buff_id_process = buff_id_str
-    elseif ctrl_name == "buff_edit" then
-        ctrl:RunUpdateScript("Muteki_add_buff_edit", 1.0)
-        return
-    elseif ctrl_name == "id_edit" then
-        ctrl:RunUpdateScript("Muteki_add_buff_edit", 1.0)
-        return
-    elseif string.find(ctrl_name, "slot") then
-        buff_id_process = buff_id_str
-    end
-    if buff_id_process and buff_id_process ~= "" then
-        local buff_id_num = tonumber(buff_id_process)
-        local buff_cls = GetClassByType("Buff", buff_id_num)
-        if buff_cls then
-            g.muteki_settings.buff_list[buff_id_process] = {
-                ["circle_icon"] = 0,
-                ["effect_check"] = 0,
-                ["not_notify"] = {},
-                ["count_display"] = 0,
-                ["pt_chat"] = 0,
-                ["nico_chat"] = 0,
-                ["end_sound"] = "None",
-                ["color"] = "FFCCCC22",
-                ["buffs"] = {},
-                ["debuffs"] = {}
-            }
-            ui.SysMsg(string.format(muteki_trans("add_buff"), buff_cls.Name))
+        buff_data.not_notify[g.cid] = ctrl:IsChecked()
+        -- 숨기면 Muteki_refresh_buff 가 지우기만 하고 끝난다(점검 B3)
+        redraw = true
+    elseif ctrl_name == "pt_chat" or ctrl_name == "nico_chat" or ctrl_name == "end_sound" then
+        buff_data[ctrl_name] = ctrl:IsChecked()
+    elseif ctrl_name == "effect" then
+        buff_data.effect_check = ctrl:IsChecked()
+    elseif ctrl_name == "count_display" then
+        buff_data.count_display = ctrl:IsChecked()
+        redraw = true
+    elseif ctrl_name == "all_chars" then
+        -- 켬: 이 캐릭터의 값을 계정 공통으로 옮긴다. 끔: 계정 공통 값을 이 캐릭터 칸으로 복사한다
+        local type_key, time_key = Muteki_manage_keys(buff_id)
+        if type(buff_data[type_key]) ~= "table" then
+            buff_data[type_key] = {}
+        end
+        local tbl = buff_data[type_key]
+        if ctrl:IsChecked() == 1 then
+            if type(tbl[g.cid]) == "table" then
+                tbl.all = tbl[g.cid]
+            end
+            tbl[g.cid] = nil
         else
+            local src = type(tbl.all) == "table" and tbl.all or {}
+            tbl[g.cid] = {
+                [time_key] = tonumber(src[time_key]) or 0,
+                skill_id = tonumber(src.skill_id) or 0
+            }
+        end
+        Muteki_skill_list()
+    elseif ctrl_name == "color_edit" then
+        local color_text = ctrl:GetText()
+        if type(color_text) ~= "string" or not string.find(color_text, "^%x%x%x%x%x%x%x%x$") then
+            ctrl:SetText(tostring(buff_data.color or g.muteki_default_color))
+            ui.SysMsg(muteki_trans("color_notice"))
             return
         end
+        buff_data.color = string.upper(color_text)
+        redraw = true
+    elseif string.find(ctrl_name, "color_", 1, true) == 1 then
+        buff_data.color = arg_str
+        local color_edit = GET_CHILD(row, "color_edit")
+        if color_edit then
+            AUTO_CAST(color_edit)
+            color_edit:SetText(tostring(arg_str))
+        end
+        redraw = true
+    else
+        return
+    end
+    local cur_color = GET_CHILD(row, "cur_color")
+    if cur_color then
+        AUTO_CAST(cur_color)
+        cur_color:SetColorTone(buff_data.color or g.muteki_default_color)
     end
     Muteki_save_settings()
-    if not string.find(ctrl_name, "slot") then
-        g.muteki_cur_pos = buff_id_process
-        Muteki_setting_frame_init()
+    if redraw then
+        Muteki_refresh_buff(buff_id)
     end
-    Muteki_refresh_active_buffs()
 end
 
-function Muteki_delete_buff(frame, ctrl, buff_name, buff_id)
-    local ctrl_name = ctrl:GetName()
-    if ctrl_name == "buff_pic" then
-        g.muteki_settings.buff_list[tostring(buff_id)] = nil
-        ui.SysMsg(string.format(muteki_trans("delete_buff"), buff_name))
+-- 글자 수(바이트가 아니라). 한글 한 글자는 UTF-8 로 3바이트라 바이트로 세면 "2글자" 기준이 틀어진다
+function Muteki_text_len(text)
+    local n = 0
+    for i = 1, string.len(text) do
+        local b = string.byte(text, i)
+        if b < 128 or b >= 192 then
+            n = n + 1
+        end
     end
-    Muteki_save_settings()
-    Muteki_setting_frame_init()
-    Muteki_BUFF_ON_MSG("", "BUFF_REMOVE", "dummy", buff_id)
+    return n
 end
 
-function Muteki_buff_list_open(frame, ctrl, ctrl_text, num)
-    local buff_list_frame_name = addon_name_lower .. "muteki_buff_list"
-    local buff_list = ui.GetFrame(addon_name_lower .. "muteki_buff_list")
-    if not buff_list then
-        buff_list = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. "muteki_buff_list", 0, 0, 10, 10)
-        AUTO_CAST(buff_list)
-        buff_list:SetSkinName("test_frame_low")
-        buff_list:Resize(500, 1005)
-        buff_list:SetPos(610, 30)
-        buff_list:SetLayerLevel(999)
-        local id_edit = buff_list:CreateOrGetControl('edit', 'id_edit', 20, 15, 80, 30)
-        AUTO_CAST(id_edit)
-        id_edit:SetNumberMode(1)
-        id_edit:SetFontName("white_16_ol")
-        id_edit:SetTextAlign("center", "center")
-        id_edit:SetText("")
-        id_edit:SetEventScript(ui.ENTERKEY, 'Muteki_add_buff')
-        id_edit:SetTextTooltip(muteki_trans("add_buffid"))
-        local search_edit = buff_list:CreateOrGetControl("edit", "search_edit", id_edit:GetWidth() + 40, 10, 305, 38)
-        AUTO_CAST(search_edit)
-        search_edit:SetFontName("white_18_ol")
-        search_edit:SetTextAlign("left", "center")
-        search_edit:SetSkinName("inventory_serch")
-        search_edit:SetEventScript(ui.ENTERKEY, "Muteki_buff_list_search")
-        local search_btn = search_edit:CreateOrGetControl("button", "search_btn", 0, 0, 40, 38)
-        AUTO_CAST(search_btn)
-        search_btn:SetImage("inven_s")
-        search_btn:SetGravity(ui.RIGHT, ui.TOP)
-        search_btn:SetEventScript(ui.LBUTTONUP, "Muteki_buff_list_search")
-        local close_button = buff_list:CreateOrGetControl('button', 'close_button', 0, 0, 20, 20)
-        AUTO_CAST(close_button)
-        close_button:SetImage("testclose_button")
-        close_button:SetGravity(ui.RIGHT, ui.TOP)
-        close_button:SetEventScript(ui.LBUTTONUP, "Muteki_buff_list_close")
+-- 검색 창 하나를 만든다(버프 찾기 · 스킬 찾기가 같은 틀을 쓴다)
+function Muteki_list_frame(frame_key, title_key, search_func)
+    local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
+    local h = settings and settings:GetHeight() or 800
+    local list = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. frame_key, 0, 0, 10, 10)
+    AUTO_CAST(list)
+    list:SetSkinName("bg2")
+    list:SetAlpha(110)
+    list:SetTitleBarSkin("None")
+    list:Resize(500, h)
+    list:SetPos(g.muteki_ui.w + 10, 30)
+    list:SetLayerLevel(999)
+    local title_text = list:CreateOrGetControl('richtext', 'title_text', 20, 18, 120, 24)
+    AUTO_CAST(title_text)
+    title_text:SetText("{ol}{s18}" .. muteki_trans(title_key))
+    local search_edit = list:CreateOrGetControl("edit", "search_edit", 150, 10, 290, 38)
+    AUTO_CAST(search_edit)
+    search_edit:SetFontName("white_18_ol")
+    search_edit:SetTextAlign("left", "center")
+    search_edit:SetSkinName("blackbox_op_80")
+    search_edit:SetEventScript(ui.ENTERKEY, search_func)
+    local search_btn = search_edit:CreateOrGetControl("button", "search_btn", 0, 0, 40, 38)
+    AUTO_CAST(search_btn)
+    search_btn:SetImage("inven_s")
+    search_btn:SetGravity(ui.RIGHT, ui.TOP)
+    search_btn:SetEventScript(ui.LBUTTONUP, search_func)
+    local close_button = list:CreateOrGetControl('picture', 'close_button', 500 - 20 - 24, 17, 24, 24)
+    AUTO_CAST(close_button)
+    close_button:SetImage("testclose_button")
+    close_button:SetEnableStretch(1)
+    close_button:Resize(24, 24)
+    close_button:EnableHitTest(1)
+    close_button:SetEventScript(ui.LBUTTONUP, "Muteki_list_close")
+    close_button:SetEventScriptArgString(ui.LBUTTONUP, frame_key)
+    local title_line = list:CreateOrGetControl("labelline", "title_line", 20, 52, 460, 3)
+    AUTO_CAST(title_line)
+    title_line:SetSkinName("labelline2")
+    local list_gb = list:CreateOrGetControl("groupbox", "list_gb", 20, 62, 460, h - 82)
+    AUTO_CAST(list_gb)
+    list_gb:SetSkinName("blackbox_op_50")
+    list_gb:RemoveAllChild()
+    local hint = list_gb:CreateOrGetControl('richtext', 'hint', 14, 14, 420, 60)
+    AUTO_CAST(hint)
+    hint:SetText("{ol}{s15}" .. muteki_trans("search_hint"))
+    list:ShowWindow(1)
+    return list
+end
+
+-- 검색어가 쓸 만한가. 2글자 이상이거나 숫자(ID)여야 한다.
+-- 🔴 예전에는 빈 검색어로 Buff 클래스 전체(3천 개 이상)에 컨트롤을 3개씩 만들었다(점검 S6)
+function Muteki_list_query(frame_key)
+    local list = ui.GetFrame(addon_name_lower .. frame_key)
+    if not list then
+        return nil
     end
-    local buff_list_gb = buff_list:CreateOrGetControl("groupbox", "buff_list_gb", 10, 50, 480,
-        buff_list:GetHeight() - 60)
-    AUTO_CAST(buff_list_gb)
-    buff_list_gb:SetSkinName("bg")
-    buff_list_gb:RemoveAllChild()
+    local list_gb = GET_CHILD(list, "list_gb")
+    AUTO_CAST(list_gb)
+    list_gb:RemoveAllChild()
+    local search_edit = GET_CHILD(list, "search_edit")
+    AUTO_CAST(search_edit)
+    local text = search_edit:GetText() or ""
+    if tonumber(text) == nil and Muteki_text_len(text) < 2 then
+        local hint = list_gb:CreateOrGetControl('richtext', 'hint', 14, 14, 420, 60)
+        AUTO_CAST(hint)
+        hint:SetText("{ol}{s15}" .. muteki_trans("search_hint"))
+        return nil
+    end
+    return list_gb, text
+end
+
+-- 검색 결과 맨 아래의 한 줄(없음 / 더 있음)
+function Muteki_list_foot(list_gb, y, found, more)
+    local key = (found == 0) and "search_none" or (more and "search_more" or nil)
+    if key then
+        local foot = list_gb:CreateOrGetControl('richtext', 'foot', 14, y + 10, 420, 40)
+        AUTO_CAST(foot)
+        foot:SetText("{ol}{s14}" .. string.format(muteki_trans(key), g.muteki_ui.list_max))
+    end
+    list_gb:SetScrollPos(0)
+end
+
+function Muteki_buff_list_open(frame, ctrl, str, num)
+    Muteki_list_frame("muteki_buff_list", "buff_list_title", "Muteki_buff_list_search")
+end
+
+function Muteki_buff_list_search(frame, ctrl, str, num)
+    local list_gb, text = Muteki_list_query("muteki_buff_list")
+    if not list_gb then
+        return
+    end
+    local want_id = tonumber(text)
     local cls_list, count = GetClassList("Buff")
-    local y = 0
+    local y = 8
+    local found, more = 0, false
     for i = 0, count - 1 do
         local buff_cls = GetClassByIndexFromList(cls_list, i)
         if buff_cls then
             local buff_id = buff_cls.ClassID
             local buff_name = dictionary.ReplaceDicIDInCompStr(buff_cls.Name)
-            if ctrl_text == "" or (ctrl_text ~= "" and string.find(buff_name, ctrl_text)) then
-                local buff_slot = buff_list_gb:CreateOrGetControl('slot', 'buffslot' .. i, 10, y + 5, 30, 30)
+            -- 🔴 plain 검색(넷째 인수 true). 패턴 검색이라 "(" · "[" · "%" 가 들어가면 에러였다(점검 B8)
+            if buff_name ~= "None" and (buff_id == want_id or string.find(buff_name, text, 1, true)) then
+                if found >= g.muteki_ui.list_max then
+                    more = true
+                    break
+                end
+                found = found + 1
+                local buff_slot = list_gb:CreateOrGetControl('slot', 'buffslot' .. buff_id, 10, y, 30, 30)
                 AUTO_CAST(buff_slot)
                 local image_name = GET_BUFF_ICON_NAME(buff_cls)
                 if image_name == "icon_None" then
                     image_name = "icon_item_nothing"
                 end
-                if buff_name ~= "None" then
-                    SET_SLOT_IMG(buff_slot, image_name)
-                    local icon = CreateIcon(buff_slot)
-                    AUTO_CAST(icon)
-                    icon:SetTooltipType('buff')
-                    icon:SetTooltipArg(buff_name, buff_id, 0)
-                    local buff_set = buff_list_gb:CreateOrGetControl('button', 'buff_set' .. buff_id, 45, y + 5, 40, 30)
-                    AUTO_CAST(buff_set)
-                    buff_set:SetText("{ol}Add")
-                    buff_set:SetSkinName("test_cardtext_btn")
-                    buff_set:SetTextTooltip(muteki_trans("add_new"))
-                    buff_set:SetEventScript(ui.LBUTTONUP, "Muteki_add_buff")
-                    buff_set:SetEventScriptArgString(ui.LBUTTONUP, buff_id)
-                    local buff_text = buff_list_gb:CreateOrGetControl('richtext', 'buff_text' .. buff_id, 90, y + 10,
-                        200, 30)
-                    AUTO_CAST(buff_text)
-                    buff_text:SetText("{ol}" .. buff_id .. " : " .. buff_name)
-                    buff_text:AdjustFontSizeByWidth(380)
-                    y = y + 35
-                end
+                SET_SLOT_IMG(buff_slot, image_name)
+                local icon = CreateIcon(buff_slot)
+                AUTO_CAST(icon)
+                icon:SetTooltipType('buff')
+                icon:SetTooltipArg(buff_name, buff_id, 0)
+                local registered = g.muteki_settings.buff_list[tostring(buff_id)] ~= nil
+                local buff_set = list_gb:CreateOrGetControl('button', 'buff_set' .. buff_id, 45, y, 60, 30)
+                AUTO_CAST(buff_set)
+                buff_set:SetSkinName("test_cardtext_btn")
+                buff_set:SetText("{ol}{s13}" .. muteki_trans(registered and "added" or "add"))
+                buff_set:SetEventScript(ui.LBUTTONUP, "Muteki_list_add_buff")
+                buff_set:SetEventScriptArgNumber(ui.LBUTTONUP, buff_id)
+                local buff_text = list_gb:CreateOrGetControl('richtext', 'buff_text' .. buff_id, 112, y + 5, 200, 30)
+                AUTO_CAST(buff_text)
+                -- "이름 (번호)" — 등록한 줄과 같은 형식(v1.0.31). 번호는 흐리게
+                buff_text:SetText("{ol}{#DDDDDD}" .. buff_name .. " {#999999}(" .. buff_id .. ")")
+                buff_text:AdjustFontSizeByWidth(320)
+                y = y + 35
             end
         end
     end
-    buff_list:ShowWindow(1)
+    Muteki_list_foot(list_gb, y, found, more)
 end
 
-function Muteki_buff_list_search(frame, ctrl, str, num)
-    local search_edit = GET_CHILD_RECURSIVELY(frame, "search_edit")
-    local ctrl_text = search_edit:GetText()
-    if ctrl_text ~= "" then
-        Muteki_buff_list_open(frame, ctrl, ctrl_text)
-    else
-        Muteki_buff_list_open(frame, ctrl, "")
+function Muteki_list_add_buff(frame, ctrl, str, buff_id)
+    Muteki_register_buff(buff_id)
+    if g.muteki_settings.buff_list[tostring(buff_id)] then
+        AUTO_CAST(ctrl)
+        ctrl:SetText("{ol}{s13}" .. muteki_trans("added"))
     end
 end
 
-function Muteki_buff_list_close(frame, ctrl, str, num)
-    ui.DestroyFrame(frame:GetName())
+function Muteki_list_close(frame, ctrl, frame_key, num)
+    ui.DestroyFrame(addon_name_lower .. frame_key)
 end
 
-function Muteki_skill_list_open(frame, add, ctrl_text, buff_id)
-    local skill_list = ui.GetFrame(addon_name_lower .. "muteki_skill_list")
-    if not skill_list then
-        skill_list = ui.CreateNewFrame("notice_on_pc", addon_name_lower .. "muteki_skill_list", 0, 0, 10, 10)
-        AUTO_CAST(skill_list)
-        skill_list:SetSkinName("test_frame_low")
-        skill_list:Resize(500, 1005)
-        skill_list:SetPos(610, 30)
-        skill_list:SetLayerLevel(999)
-        local title_text = skill_list:CreateOrGetControl('richtext', 'itle_text', 15, 15, 10, 30)
-        AUTO_CAST(title_text)
-        title_text:SetText("{#000000}{s20}Skill List")
-        local search_edit =
-            skill_list:CreateOrGetControl("edit", "search_edit", title_text:GetWidth() + 30, 10, 305, 38)
-        AUTO_CAST(search_edit)
-        search_edit:SetFontName("white_18_ol")
-        search_edit:SetTextAlign("left", "center")
-        search_edit:SetSkinName("inventory_serch")
-        search_edit:SetEventScript(ui.ENTERKEY, "Muteki_skill_list_search")
-        search_edit:SetEventScriptArgNumber(ui.ENTERKEY, buff_id)
-        local search_btn = search_edit:CreateOrGetControl("button", "search_btn", 0, 0, 40, 38)
-        AUTO_CAST(search_btn)
-        search_btn:SetImage("inven_s")
-        search_btn:SetGravity(ui.RIGHT, ui.TOP)
-        search_btn:SetEventScript(ui.LBUTTONUP, "Muteki_skill_list_search")
-        local close_button = skill_list:CreateOrGetControl('button', 'close_button', 0, 0, 20, 20)
-        AUTO_CAST(close_button)
-        close_button:SetImage("testclose_button")
-        close_button:SetGravity(ui.RIGHT, ui.TOP)
-        close_button:SetEventScript(ui.LBUTTONUP, "Muteki_skill_list_close")
+function Muteki_skill_list_open(frame, ctrl, str, buff_id)
+    local skill_list = Muteki_list_frame("muteki_skill_list", "skill_list_title", "Muteki_skill_list_search")
+    -- 어느 버프에 연동할 스킬을 찾는 중인가
+    skill_list:SetUserValue("BUFF_ID", tostring(buff_id))
+end
+
+function Muteki_skill_list_search(frame, ctrl, str, num)
+    local list_gb, text = Muteki_list_query("muteki_skill_list")
+    if not list_gb then
+        return
     end
-    local skill_list_gb = skill_list:CreateOrGetControl("groupbox", "skill_list_gb", 10, 50, 480,
-        skill_list:GetHeight() - 60)
-    AUTO_CAST(skill_list_gb)
-    skill_list_gb:SetSkinName("bg")
-    skill_list_gb:RemoveAllChild()
+    local want_id = tonumber(text)
     local cls_list, count = GetClassList("Skill")
-    local y = 0
+    local y = 8
+    local found, more = 0, false
     for i = 0, count - 1 do
         local skill_cls = GetClassByIndexFromList(cls_list, i)
         if skill_cls then
             local skill_id = skill_cls.ClassID
             local skill_cls_name = skill_cls.ClassName
             local skill_engname = skill_cls.EngName
-            local skill_caption = skill_cls.Caption
             local skill_name = dictionary.ReplaceDicIDInCompStr(skill_cls.Name)
-            if ctrl_text == "" or (ctrl_text ~= "" and string.find(skill_name, ctrl_text)) then
-                local skill_slot = skill_list_gb:CreateOrGetControl('slot', 'skill_slot' .. i, 10, y + 5, 30, 30)
-                AUTO_CAST(skill_slot)
-                local image_name = "icon_" .. skill_cls.Icon
-                if skill_id > 10000 then
-                    if not string.find(skill_cls_name, "^Mon_") and not string.find(skill_engname, "plzInputEngName") and
-                        not string.find(skill_name, "_") and not string.find(skill_name, "TEST") then
-                        if ctrl_text == "" or (ctrl_text ~= "" and string.find(skill_name, ctrl_text)) then
-                            SET_SLOT_IMG(skill_slot, image_name)
-                            local icon = CreateIcon(skill_slot)
-                            AUTO_CAST(icon)
-                            SET_SKILL_TOOLTIP_BY_TYPE(icon, skill_id)
-                            local skill_set = skill_list_gb:CreateOrGetControl('button', 'skill_set' .. skill_id, 45,
-                                y + 5, 40, 30)
-                            AUTO_CAST(skill_set)
-                            skill_set:SetText("{ol}Add")
-                            skill_set:SetSkinName("test_cardtext_btn")
-                            skill_set:SetTextTooltip(muteki_trans("add_new_skill"))
-                            skill_set:SetEventScript(ui.LBUTTONUP, "Muteki_add_skill")
-                            skill_set:SetEventScriptArgNumber(ui.LBUTTONUP, skill_id)
-                            skill_set:SetEventScriptArgString(ui.LBUTTONUP, tostring(buff_id))
-                            local skill_text = skill_list_gb:CreateOrGetControl('richtext', 'skill_text' .. skill_id,
-                                90, y + 10, 200, 30)
-                            AUTO_CAST(skill_text)
-                            skill_text:SetText("{ol}" .. skill_id .. " : " .. skill_name)
-                            skill_text:AdjustFontSizeByWidth(380)
-                            y = y + 35
-                        end
-                    end
+            if skill_id > 10000 and (skill_id == want_id or string.find(skill_name, text, 1, true)) and
+                not string.find(skill_cls_name, "^Mon_") and not string.find(skill_engname, "plzInputEngName", 1, true) and
+                not string.find(skill_name, "_", 1, true) and not string.find(skill_name, "TEST", 1, true) then
+                if found >= g.muteki_ui.list_max then
+                    more = true
+                    break
                 end
+                found = found + 1
+                local skill_slot = list_gb:CreateOrGetControl('slot', 'skill_slot' .. skill_id, 10, y, 30, 30)
+                AUTO_CAST(skill_slot)
+                SET_SLOT_IMG(skill_slot, "icon_" .. skill_cls.Icon)
+                local icon = CreateIcon(skill_slot)
+                AUTO_CAST(icon)
+                SET_SKILL_TOOLTIP_BY_TYPE(icon, skill_id)
+                local skill_set = list_gb:CreateOrGetControl('button', 'skill_set' .. skill_id, 45, y, 60, 30)
+                AUTO_CAST(skill_set)
+                skill_set:SetSkinName("test_cardtext_btn")
+                skill_set:SetText("{ol}{s13}" .. muteki_trans("add"))
+                skill_set:SetEventScript(ui.LBUTTONUP, "Muteki_add_skill")
+                skill_set:SetEventScriptArgNumber(ui.LBUTTONUP, skill_id)
+                local skill_text = list_gb:CreateOrGetControl('richtext', 'skill_text' .. skill_id, 112, y + 5, 200, 30)
+                AUTO_CAST(skill_text)
+                skill_text:SetText("{ol}" .. skill_id .. " : " .. skill_name)
+                skill_text:AdjustFontSizeByWidth(320)
+                y = y + 35
             end
         end
-
     end
-    skill_list:ShowWindow(1)
+    Muteki_list_foot(list_gb, y, found, more)
 end
 
-function Muteki_skill_list_search(frame, ctrl, str, buff_id)
-    local search_edit = GET_CHILD_RECURSIVELY(frame, "search_edit")
-    local ctrl_text = search_edit:GetText()
-    if ctrl_text ~= "" then
-        Muteki_skill_list_open(frame, ctrl, ctrl_text, buff_id)
-    else
-        Muteki_skill_list_open(frame, ctrl, "", buff_id)
+-- 스킬 찾기에서 고른 스킬을 그 버프에 연동한다. 줄이 펼쳐져 있으면 스킬 칸의 숫자도 맞춘다
+function Muteki_add_skill(frame, ctrl, str, skill_id)
+    local skill_list = ui.GetFrame(addon_name_lower .. "muteki_skill_list")
+    local skill_cls = GetClassByType("Skill", skill_id)
+    if not skill_list or not skill_cls then
+        return
     end
-end
-
-function Muteki_skill_list_close(frame, ctrl, str, num)
-    ui.DestroyFrame(frame:GetName())
-end
-
-function Muteki_add_skill(frame, ctrl, buff_id_str, skill_id)
-    local ctrl_name = ctrl:GetName()
+    local buff_id_str = skill_list:GetUserValue("BUFF_ID")
+    if not g.muteki_settings.buff_list[buff_id_str] then
+        return
+    end
+    Muteki_manage_set(buff_id_str, "skill", skill_id)
+    ui.SysMsg(string.format(muteki_trans("skill_set"), skill_cls.Name))
     local settings = ui.GetFrame(addon_name_lower .. "muteki_settings")
-    local list = GET_CHILD_RECURSIVELY(settings, 'list' .. buff_id_str)
-    local skill_edit = GET_CHILD(list, "skill_edit")
-    skill_edit:SetText(skill_id)
-    local switch = skill_edit:GetUserValue("SWITCH")
-    Muteki_setting_change_edit(skill_edit)
+    local row = settings and GET_CHILD_RECURSIVELY(settings, 'row' .. buff_id_str)
+    local skill_edit = row and GET_CHILD(row, "skill_edit")
+    if skill_edit then
+        AUTO_CAST(skill_edit)
+        skill_edit:SetText(tostring(skill_id))
+    end
 end
 
 function Muteki_setting_frame_close(parent, ctrl)
-    local settings = parent:GetTopParentFrame()
-    ui.DestroyFrame(settings:GetName())
-    local buff_list_frame_name = addon_name_lower .. "muteki_buff_list"
-    local buff_list_frame = ui.GetFrame(buff_list_frame_name)
-    if buff_list_frame then
-        Muteki_buff_list_close(buff_list_frame, "", "", "")
+    -- 위치 잡기 도중에 닫았다 → 자리를 저장하고 끝낸다
+    if g.muteki_pos_mode then
+        Muteki_pos_toggle()
     end
-    local skill_list_frame_name = addon_name_lower .. "muteki_skill_list"
-    local skill_list_frame = ui.GetFrame(skill_list_frame_name)
-    if skill_list_frame then
-        Muteki_skill_list_close(skill_list_frame, "", "", "")
-    end
+    ui.DestroyFrame(addon_name_lower .. "muteki_settings")
+    ui.DestroyFrame(addon_name_lower .. "muteki_buff_list")
+    ui.DestroyFrame(addon_name_lower .. "muteki_skill_list")
 end
 -- muteki ここまで
 
@@ -27997,11 +30833,19 @@ function My_buffs_control_frame()
     end
     local buff = ui.GetFrame("buff")
     AUTO_CAST(buff)
-    buff:SetEventScript(ui.LBUTTONUP, "My_buffs_control_end_drag")
-    -- v1.3.0: HUD 편집기에 버프 창 자리를 저장해 두었으면 그 자리를 덮어쓰지 않는다 / never override a HUD editor position
+    -- v1.1.5 묶음 6: 새 클라는 HUD 편집기가 buff 창 자리를 갖는다 → 우리 자리(마을 20,130 / 필드 저장값) · 자물쇠(끌기)를 쓰지 않는다.
+    --   버프 숨김(다시 그리기 방식)은 자리와 무관하게 그대로 돈다. 자리는 설정창의 [HUD 편집] 으로 옮긴다
+    -- new client: the HUD editor owns the buff frame's spot; no position, no lock/drag handle from us
     if g.hud_editor_owns("buff") then
-        -- 편집기 자리를 그대로 둔다
-    elseif g.get_map_type() ~= 'City' then
+        buff:RemoveChild("lock_slot")
+        if not g.mbc_hud_logged then
+            g.mbc_hud_logged = true
+            g.log_to_file("[patch] My_buffs_control: buff 창 자리는 HUD 편집기가 관리 -> nexus 자리 · 자물쇠 안 씀")
+        end
+        return
+    end
+    buff:SetEventScript(ui.LBUTTONUP, "My_buffs_control_end_drag")
+    if g.get_map_type() ~= 'City' then
         buff:SetPos(g.my_buffs_control_settings.custom_x, g.my_buffs_control_settings.custom_y)
     else
         buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
@@ -28010,9 +30854,9 @@ function My_buffs_control_frame()
     buff:RemoveChild("lock_slot")
     local lock_slot = buff:CreateOrGetControl('slot', "lock_slot", 0, 0, 20, 30)
     AUTO_CAST(lock_slot)
-    lock_slot:SetTextTooltip(g.lang == "Japanese" and
-                                 "{ol}[MBC]{nl}左クリック:フレームを動かせる様に{nl} {nl}{#FF0000}街では全て表示します" or
-                                 "{ol}[MBC]{nl}Left Click: Make frame movable{nl} {nl}{#FF0000}Show all in town")
+    lock_slot:SetTextTooltip(Indun_panel_entry_t("{ol}[내 버프창]{nl}좌클릭: 버프창을 옮길 수 있게 / 다시 고정{nl} {nl}{#FF0000}도시에서는 전부 보입니다",
+        "{ol}[MBC]{nl}左クリック:フレームを動かせる様に{nl} {nl}{#FF0000}街では全て表示します",
+        "{ol}[MBC]{nl}Left Click: Make frame movable{nl} {nl}{#FF0000}Show all in town"))
     lock_slot:SetEventScript(ui.LBUTTONUP, "My_buffs_control_frame_lock")
     local lock = lock_slot:CreateOrGetControlSet('inv_itemlock', "lock", 0, 0)
     AUTO_CAST(lock)
@@ -28242,6 +31086,12 @@ function status_point_check_on_init()
     if g.settings.status_point_check.use == 0 then
         local status = ui.GetFrame("status")
         DESTROY_CHILD_BYNAME(status, "spc_btn")
+        return
+    end
+    -- v1.3.1(yomae_menu v1.1.5 묶음 7): 새 F1 창은 통째로 다시 만들어져 탭(statusTab · STATUS_TAB_CHANGE)이 없다 → F1 에 버튼을 넣지 않는다.
+    --   창 자체(Status_point_check_toggle_frame)는 F1 과 무관해 그대로 동작한다 — nexus 목록의 설정 버튼(config_func)으로 연다
+    -- new client: no F1 button (the status tabs are gone); the window opens from the settings button in the nexus list
+    if type(_G["STATUS_TAB_CHANGE"]) ~= "function" then
         return
     end
     g.setup_hook_and_event(g.addon, "STATUS_TAB_CHANGE", "Status_point_check_STATUS_TAB_CHANGE", true)
@@ -29735,25 +32585,22 @@ function monster_card_changer_on_init()
         Monster_card_changer_not_use()
         return
     end
-    if Monster_card_changer_parked() then
-        -- 새 클라: MCC 는 쉰다(아래 Monster_card_changer_parked 의 설명). 남아 있던 것만 치운다
-        -- new client: MCC is parked; only clean up what an older entry left behind
-        Monster_card_changer_not_use()
-        g.patch_skip("Monster_card_changer", "monstercardpreset (card presets moved into F1)")
-        return
-    end
     if g.get_map_type() == "City" then
         Monster_card_changer_inventory_frame_init()
-        g.setup_hook_and_event(g.addon, "CARD_PRESET_CHANGE_NAME_EXEC",
-            "Monster_card_changer_CARD_PRESET_CHANGE_NAME_EXEC", false)
+        if not Monster_card_changer_v2() then
+            g.setup_hook_and_event(g.addon, "CARD_PRESET_CHANGE_NAME_EXEC",
+                "Monster_card_changer_CARD_PRESET_CHANGE_NAME_EXEC", false)
+        end
     end
 end
 
--- 2026-12-15 UI 패치(rev 417421~): 카드 프리셋이 F1 창 안(monstercardslot 의 preset 모드)으로 옮겨 가서
---   옛 monstercardpreset 창 위에 얹던 MCC 는 성립하지 않는다 → 새 클라에서는 MCC 를 쉬게 한다(버튼 · 훅 없음, CCH 의 MCC 연동도 건너뜀).
---   CCH 의 카드(레전드 · 여신)는 서버 요청만 써서 영향이 없다
--- the card presets moved into F1 on the new client, so the old monstercardpreset add-on cannot work: MCC is parked
-function Monster_card_changer_parked()
+-- 2026-12-15 UI 패치: 카드 프리셋이 monstercardpreset 창에서 **monstercardslot 창의 "preset" 모드**(카드 앨범)로 옮겨 갔다.
+--   옛 창은 xml 만 남고 열리지 않으며, 우리가 쓰던 CARD_PRESET_CLEAR_SLOT(frame) · _CARD_PRESET_SLOT_REMOVE ·
+--   CARD_PRESET_SHOW_PRESET 는 없어지거나 뜻이 바뀌었다. 이 기능은 옛 창 위에 드롭다운 · 버튼을 얹는 방식이라
+--   새 구조에 맞출 근거가 없다 → v1.3.1(yomae_menu v1.1.5 에서 옮김): 새 클라에서는 **자기 창**(Monster_card_changer_v2_*, 이 절 끝)으로 다시 만들었다.
+--   게임 창(monstercardslot · monstercardpreset)은 열지도 고치지도 않는다 — 카드 바꾸기는 CCH 카드첩 엔진(서버 요청)을 빌려 쓴다
+-- true = the client has the new card album (F1 preset mode); MCC then runs in its own window
+function Monster_card_changer_v2()
     return type(_G["MONSTERCARDSLOT_F1_SET_MODE"]) == "function"
 end
 
@@ -29767,10 +32614,14 @@ function Monster_card_changer_not_use()
     if monster_card_changer then
         ui.DestroyFrame(monster_card_changer:GetName())
     end
-    if Monster_card_changer_parked() then
+    local mcc2 = ui.GetFrame(addon_name_lower .. "monster_card_changer_v2")
+    if mcc2 then
+        ui.DestroyFrame(mcc2:GetName())
+    end
+    if Monster_card_changer_v2() then
         -- 🔴 새 클라에서는 아래 옛 정리를 하지 않는다. monstercardslot 의 applyBtn 은 이제 F1 카드 프리셋의 [적용]
-        --    (CARD_PRESET_APPLY_PRESET)인데, 옛 줄이 그 버튼을 MONSTERCARDPRESET_FRAME_OPEN 으로 바꿔 MCC 를 **꺼 둔 상태에서도**
-        --    게임 프리셋 적용이 먹통이 된다(yomae_menu v1.1.5 에서 찾음 — 이 함수는 꺼져 있으면 맵마다 돈다)
+        --    (CARD_PRESET_APPLY_PRESET)인데, 옛 줄이 그 버튼을 MONSTERCARDPRESET_FRAME_OPEN 으로 바꿔 **꺼 둔 상태에서도**
+        --    게임 프리셋 적용이 먹통이었다(맵마다 다시 걸었다). 새 클라의 옛 창 컨트롤에는 우리 것이 붙지 않는다
         -- new client: never rebind the game's preset Apply button (the old cleanup broke it even with MCC off)
         return
     end
@@ -29840,7 +32691,8 @@ end
 
 function Monster_card_changer_inventory_frame_init()
     local inventory = ui.GetFrame('inventory')
-    local mcc = inventory:CreateOrGetControl("button", "mcc", 3, 345, 30, 30)
+    local mcc_x, mcc_y = g.inv_btn_xy("mcc", 3, 345)
+    local mcc = inventory:CreateOrGetControl("button", "mcc", mcc_x, mcc_y, 30, 30)
     AUTO_CAST(mcc)
     mcc:SetSkinName("test_red_button")
     mcc:SetTextAlign("right", "center")
@@ -29848,6 +32700,13 @@ function Monster_card_changer_inventory_frame_init()
     mcc:SetTextTooltip(g.lang == "Japanese" and "{ol}カード自動搬出入、自動着脱{/}" or
                            "{ol}Automatic card loading/unloading, automatic insertion/removal{nl}")
     mcc:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_monstercardpreset_open")
+    if Monster_card_changer_v2() then
+        -- 새 클라: 게임 창의 버튼은 건드리지 않는다(applyBtn = 프리셋 [적용]) / leave the game's buttons alone
+        mcc:SetTextTooltip(Indun_panel_entry_t("{ol}[MCC] 몬스터 카드 프리셋 10개 - 저장 · 장착 · 해제{nl}팀 창고가 열려 있으면 카드를 꺼내 끼우고, 뺀 카드는 창고로",
+            "{ol}[MCC] モンスターカード プリセット10個 - 保存 · 装着 · 解除{nl}チーム倉庫が開いていれば搬出して装着、外したカードは倉庫へ",
+            "{ol}[MCC] 10 monster card presets - save, equip, remove{nl}With the team warehouse open, cards are fetched and removed cards stored"))
+        return
+    end
     local monstercardslot = ui.GetFrame("monstercardslot")
     local applyBtn = GET_CHILD(monstercardslot, "applyBtn")
     AUTO_CAST(applyBtn)
@@ -29855,10 +32714,8 @@ function Monster_card_changer_inventory_frame_init()
 end
 
 function Monster_card_changer_monstercardpreset_open(is_cc_helper)
-    if Monster_card_changer_parked() then
-        ui.SysMsg(Indun_panel_entry_t("[MCC] 게임 UI 개편 패치로 쉬는 중입니다(카드 프리셋은 F1 창에서)",
-            "[MCC] ゲームUI改編パッチにより停止中です(カードプリセットはF1画面で)",
-            "[MCC] Paused after the game UI update (card presets are in the F1 window)"))
+    if Monster_card_changer_v2() then
+        Monster_card_changer_v2_open(is_cc_helper)
         return
     end
     local monstercardpreset = ui.GetFrame('monstercardpreset')
@@ -30229,6 +33086,550 @@ function Monster_card_changer_end_of_operation(monster_card_changer)
     monster_card_changer:RunUpdateScript("Monster_card_changer_preset_card_set", 1.0)
     monster_card_changer:RunUpdateScript("MONSTERCARDPRESET_FRAME_CLOSE", 3.0)
     monster_card_changer:RunUpdateScript("MONSTERCARDSLOT_CLOSE", 3.0)
+end
+
+-- ===== MCC v2 — 새 클라(nexus v1.3.1 ← yomae_menu v1.1.5, 2026-12-15 결정 "MCC 저장 화면 다시 만들기") =====
+-- 🔑 설계:
+--   · 자기 창(addon_name_lower .. "monster_card_changer_v2", 끌어서 옮김 · 자리는 세션 동안 기억)에서
+--     프리셋 10개(이름 · 12칸)를 고르고 [지금 낀 카드 저장] [장착] [해제]. 저장 자리는 옛 MCC 와 같은
+--     monster_card_changer.json — presets[1..10] = {name, slots[1..12] = {card_id, card_exp, card_lv}} 를 그대로 이어 쓴다
+--   · 카드 바꾸기 = CCH 카드첩 엔진(Cc_helper_cardbook_start 의 opts: cards · has_sel/sel · tag "MCC" · standalone).
+--     서버 프리셋 0번에 목표를 쓰고(SetCardPreset) 서버 값이 맞는지 본 뒤(equipcard.GetCardPresetInfo)
+--     SCR_TX_APPLY_CARD_PRESET. 12칸 전부 빼기는 4번(빈 프리셋) — CCH · 옛 MCC 와 같은 작업 칸(서버 프리셋 1번 · 5번을 덮어쓴다)
+--   · 팀 창고가 열려 있으면 [장착] 때 모자란 카드를 창고에서 꺼내고, [해제] 때 뺀 카드를 창고에 넣는다(엔진이 한다)
+--   · 색 유지 체크(빨강 · 파랑 · 보라 · 초록) = 그 색 3칸은 장착 · 해제 모두 건드리지 않는다(엔진의 "고른 칸만").
+--     옛 MCC 는 해제 때 그 색을 "창고에 안 넣기" 만 했다 — 새 판은 아예 빼지 않는다
+--   · 🔴 게임 창(F1 · monstercardslot · monstercardpreset)을 열지도 고치지도 않는다 — 새 클라의 MONSTERCARDSLOT_FRAME_OPEN 은
+--     F1(status) 을 열어 왼쪽 pip 창인 팀 창고를 닫는다(changelog-2026-12-15-v1.1.5.md §N-9)
+--   · 창 안 빈 프리셋은 [장착] 하지 않는다(12칸이 다 빠진다) — 빼려면 [해제]
+-- MCC v2: own window, the old local presets, card swaps through the CCH card-book engine; never opens the game card windows
+local MCC2 = {
+    W = 360,
+    H = 520,
+    CELL_Y = 266,
+    COLORS = {"red", "blue", "purple", "green"},
+    TONES = {"FF7A2E2E", "FF2E3F7A", "FF5E2E7A", "FF2E6A33"}
+}
+
+function Monster_card_changer_v2_frame()
+    return ui.GetFrame(addon_name_lower .. "monster_card_changer_v2")
+end
+
+-- 설정 + 이 캐릭터의 색 유지 / settings and this character's colour-keep table
+function Monster_card_changer_v2_cfg()
+    if not g.monster_card_changer_settings then
+        Monster_card_changer_load_settings()
+    end
+    local s = g.monster_card_changer_settings
+    local key = g.login_name or "default"
+    if type(s[key]) ~= "table" then
+        s[key] = {}
+    end
+    local c = s[key]
+    for _, color in ipairs(MCC2.COLORS) do
+        c[color] = tonumber(c[color]) == 1 and 1 or 0
+    end
+    return s, c
+end
+
+function Monster_card_changer_v2_page()
+    local n = tonumber(g.mcc2_page) or 1
+    if n < 1 or n > 10 then
+        n = 1
+    end
+    return n
+end
+
+function Monster_card_changer_v2_color_of(i)
+    return math.floor((i - 1) / 3) + 1
+end
+
+-- 프리셋 → 엔진 목표 12칸 / a preset as the engine's 12 cards
+function Monster_card_changer_v2_cards(page)
+    local s = Monster_card_changer_v2_cfg()
+    local preset = s.presets[page]
+    local slots = preset and preset.slots or {}
+    local cards = {}
+    for i = 1, 12 do
+        local sl = slots[i] or {}
+        cards[i] = {
+            clsid = tonumber(sl.card_id) or 0,
+            exp = tonumber(sl.card_exp) or 0
+        }
+    end
+    return cards
+end
+
+-- 색 유지 체크 → 다루는 칸({[칸] = true}). 유지할 색이 없으면 nil(12칸 전부) / handled slots; nil = all 12
+function Monster_card_changer_v2_sel()
+    local _, c = Monster_card_changer_v2_cfg()
+    local sel, keep = {}, false
+    for i = 1, 12 do
+        if c[MCC2.COLORS[Monster_card_changer_v2_color_of(i)]] == 1 then
+            keep = true
+        else
+            sel[i] = true
+        end
+    end
+    if not keep then
+        return nil
+    end
+    return sel
+end
+
+-- [해제] 의 엔진 옵션 — CCH 넣기의 "MCC 연동" 도 같은 것을 쓴다 / the remove options, shared with the CCH linkage
+function Monster_card_changer_v2_remove_opts()
+    return {
+        has_sel = true,
+        sel = Monster_card_changer_v2_sel(),
+        tag = "MCC"
+    }
+end
+
+-- 엔진이 도는 중인가(3초 넘게 박동이 없으면 죽은 판) / whether the engine is busy
+function Monster_card_changer_v2_busy()
+    local run = g.cc_cardbook and g.cc_cardbook.run
+    return run ~= nil and imcTime.GetAppTime() - (run.beat or 0) < 3
+end
+
+function Monster_card_changer_v2_open(is_cc_helper)
+    local frame = Monster_card_changer_v2_frame()
+    if frame and frame:IsVisible() == 1 and is_cc_helper ~= 1 then
+        Monster_card_changer_v2_close()
+        return
+    end
+    Monster_card_changer_v2_draw()
+end
+
+function Monster_card_changer_v2_close()
+    local frame = Monster_card_changer_v2_frame()
+    if frame then
+        ui.DestroyFrame(frame:GetName())
+    end
+end
+
+function Monster_card_changer_v2_end_drag(frame)
+    g.mcc2_pos = {x = frame:GetX(), y = frame:GetY()}
+end
+
+-- 창을 만든다(컨트롤은 CreateOrGetControl — 다시 불러도 이름 칸의 입력은 지금 프리셋 이름으로 맞춘다)
+-- build the window; the dynamic parts are drawn by Monster_card_changer_v2_refresh
+function Monster_card_changer_v2_draw()
+    local s = Monster_card_changer_v2_cfg()
+    local page = Monster_card_changer_v2_page()
+    local W, H = MCC2.W, MCC2.H
+    local name = addon_name_lower .. "monster_card_changer_v2"
+    local frame = ui.GetFrame(name)
+    local is_new = frame == nil
+    if is_new then
+        frame = ui.CreateNewFrame("notice_on_pc", name, 0, 0, 0, 0)
+    end
+    AUTO_CAST(frame)
+    frame:SetSkinName("bg2")
+    frame:SetAlpha(110)
+    frame:SetTitleBarSkin("None")
+    frame:EnableHittestFrame(1)
+    frame:EnableMove(1)
+    frame:SetLayerLevel(99)
+    frame:Resize(W, H)
+    if is_new then
+        -- 끌어 놓은 자리는 이 세션 동안만 기억한다(요메뉴는 YM_win_pos 로 저장) / dragged spot kept for this session
+        local pos = g.mcc2_pos or {x = 560, y = 160}
+        frame:SetPos(pos.x, pos.y)
+        frame:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_v2_end_drag")
+    end
+    local title = frame:CreateOrGetControl("richtext", "title", 16, 14, W - 60, 24)
+    AUTO_CAST(title)
+    title:SetText("{ol}{s16}" .. Indun_panel_entry_t("[MCC] 몬스터 카드 프리셋", "[MCC] モンスターカード プリセット", "[MCC] Monster card presets"))
+    title:EnableHitTest(0)
+    local close = frame:CreateOrGetControl("picture", "close", W - 40, 12, 24, 24)
+    AUTO_CAST(close)
+    close:SetImage("testclose_button")
+    close:SetEnableStretch(1)
+    close:Resize(24, 24)
+    close:EnableHitTest(1)
+    close:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_v2_close")
+    local line = frame:CreateOrGetControl("labelline", "title_line", 10, 44, W - 20, 3)
+    AUTO_CAST(line)
+    line:SetSkinName("labelline2")
+    -- 프리셋 10개(2줄 × 5) / the ten presets
+    for i = 1, 10 do
+        local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+        local btn = frame:CreateOrGetControl("button", "preset_" .. i, 16 + col * 168, 54 + row * 30, 160, 26)
+        AUTO_CAST(btn)
+        btn:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_v2_select")
+        btn:SetEventScriptArgNumber(ui.LBUTTONUP, i)
+    end
+    -- 이름 바꾸기 / rename
+    local edit = frame:CreateOrGetControl("edit", "name_edit", 16, 210, 236, 26)
+    AUTO_CAST(edit)
+    edit:SetFontName("white_14_ol")
+    edit:SetSkinName("test_weight_skin")
+    edit:SetTextAlign("center", "center")
+    edit:SetMaxLen(16)
+    edit:SetText(tostring(s.presets[page] and s.presets[page].name or "")) -- ⚠️ edit 에 서식 태그 금지
+    edit:SetEventScript(ui.ENTERKEY, "Monster_card_changer_v2_rename")
+    local rename = frame:CreateOrGetControl("button", "rename", 258, 210, 86, 26)
+    AUTO_CAST(rename)
+    rename:SetSkinName("test_gray_button")
+    rename:SetText("{ol}{s13}" .. Indun_panel_entry_t("이름 변경", "名前変更", "Rename"))
+    rename:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_v2_rename")
+    local head = frame:CreateOrGetControl("richtext", "cells_head", 16, 244, W - 32, 18)
+    AUTO_CAST(head)
+    head:EnableHitTest(0)
+    -- 색 유지 / colour keep
+    local colors = {Indun_panel_entry_t("{#FF6666}빨강", "{#FF6666}赤", "{#FF6666}Red"), Indun_panel_entry_t("{#6699FF}파랑", "{#6699FF}青", "{#6699FF}Blue"),
+                    Indun_panel_entry_t("{#CC66FF}보라", "{#CC66FF}紫", "{#CC66FF}Purple"), Indun_panel_entry_t("{#66CC66}초록", "{#66CC66}緑", "{#66CC66}Green")}
+    for k, color in ipairs(MCC2.COLORS) do
+        local chk = frame:CreateOrGetControl("checkbox", "keep_" .. color, 16 + (k - 1) * 84, MCC2.CELL_Y + 138, 80, 24)
+        AUTO_CAST(chk)
+        chk:SetText("{ol}{s13}" .. colors[k] .. "{/}" .. Indun_panel_entry_t(" 유지", " 維持", " keep"))
+        chk:SetTextTooltip(Indun_panel_entry_t("{ol}체크한 색의 카드 3칸은 [장착] · [해제] 때 건드리지 않습니다{nl}캐릭터마다 따로 저장",
+            "{ol}チェックした色のカード3枠は[装着] · [解除]で触りません{nl}キャラクターごとに保存",
+            "{ol}The three slots of a checked colour are left alone by Equip and Remove{nl}Saved per character"))
+        chk:SetEventScript(ui.LBUTTONUP, "Monster_card_changer_v2_color")
+        chk:SetEventScriptArgString(ui.LBUTTONUP, color)
+    end
+    local status = frame:CreateOrGetControl("richtext", "status", 16, MCC2.CELL_Y + 166, W - 32, 36)
+    AUTO_CAST(status)
+    status:EnableHitTest(0)
+    local btns = {{"save_btn", 16, 110, Indun_panel_entry_t("지금 카드 저장", "今のカードを保存", "Save equipped"), "Monster_card_changer_v2_save_msg",
+                   Indun_panel_entry_t("{ol}지금 끼고 있는 카드 12칸을 고른 프리셋에 저장합니다(확인창)", "{ol}今装着している12枠を選んだプリセットに保存します(確認あり)",
+            "{ol}Saves the 12 equipped slots to the selected preset (asks first)")},
+                  {"equip_btn", 132, 104, Indun_panel_entry_t("장착", "装着", "Equip"), "Monster_card_changer_v2_equip",
+                   Indun_panel_entry_t("{ol}고른 프리셋의 카드로 바꿉니다{nl}팀 창고가 열려 있으면 모자란 카드를 창고에서 꺼냅니다{nl}유지 체크한 색은 그대로",
+            "{ol}選んだプリセットのカードに入れ替えます{nl}チーム倉庫が開いていれば足りないカードを倉庫から搬出{nl}維持にチェックした色はそのまま",
+            "{ol}Swaps to the selected preset{nl}With the team warehouse open, missing cards are fetched from it{nl}Kept colours stay")},
+                  {"remove_btn", 242, 102, Indun_panel_entry_t("해제", "解除", "Remove"), "Monster_card_changer_v2_remove",
+                   Indun_panel_entry_t("{ol}끼고 있는 카드를 뺍니다(유지 체크한 색은 그대로){nl}팀 창고가 열려 있으면 뺀 카드를 창고에 넣습니다",
+            "{ol}装着中のカードを外します(維持にチェックした色はそのまま){nl}チーム倉庫が開いていれば外したカードを倉庫へ",
+            "{ol}Removes the equipped cards (kept colours stay){nl}With the team warehouse open, they are stored there")}}
+    for _, b in ipairs(btns) do
+        local btn = frame:CreateOrGetControl("button", b[1], b[2], H - 48, b[3], 34)
+        AUTO_CAST(btn)
+        btn:SetSkinName("test_pvp_btn")
+        btn:SetText("{ol}{s14}" .. b[4])
+        btn:SetTextTooltip(b[6])
+        btn:SetEventScript(ui.LBUTTONUP, b[5])
+    end
+    Monster_card_changer_v2_refresh(frame)
+    frame:ShowWindow(1)
+    frame:StopUpdateScript("Monster_card_changer_v2_tick")
+    frame:RunUpdateScript("Monster_card_changer_v2_tick", 1.0)
+end
+
+-- 1초마다: 창고 열림 · 지금 카드 · 진행 상태가 바뀌었을 때만 다시 그린다 / redraw only when something changed
+function Monster_card_changer_v2_tick(frame)
+    local ok, err = pcall(function()
+        local accountwarehouse = ui.GetFrame("accountwarehouse")
+        local parts = {accountwarehouse and accountwarehouse:IsVisible() or 0, Monster_card_changer_v2_busy() and 1 or 0}
+        for _, c in ipairs(Cc_helper_cardbook_current()) do
+            parts[#parts + 1] = c.clsid .. ":" .. c.exp
+        end
+        local sig = table.concat(parts, ",")
+        if sig ~= frame:GetUserValue("MCC2_SIG") then
+            Monster_card_changer_v2_refresh(frame)
+        end
+    end)
+    if not ok then
+        pcall(g.log_to_file, "[mcc2] tick ERROR " .. tostring(err))
+        return 0
+    end
+    return 1
+end
+
+function Monster_card_changer_v2_card_text(c)
+    local id = c and tonumber(c.clsid) or 0
+    if id == 0 then
+        return Indun_panel_entry_t("빈칸", "空き", "empty")
+    end
+    local _, name = Cc_helper_cardbook_image(id)
+    return (name or tostring(id)) .. " Lv" .. Cc_helper_cardbook_lv(id, tonumber(c.exp) or 0)
+end
+
+-- 지금 카드와 다른 칸인가(같은 카드 · 같은 레벨이면 같다 — 엔진의 꺼내기 계획과 같은 기준)
+-- whether a slot differs from what is equipped (same card and level = same, as the engine plans it)
+function Monster_card_changer_v2_differs(want, cur)
+    if want.clsid ~= cur.clsid then
+        return true
+    end
+    return want.clsid ~= 0 and Cc_helper_cardbook_lv(want.clsid, want.exp) ~= Cc_helper_cardbook_lv(cur.clsid, cur.exp)
+end
+
+-- 바뀌는 부분 전부 / everything that changes
+function Monster_card_changer_v2_refresh(frame)
+    frame = frame or Monster_card_changer_v2_frame()
+    if not frame then
+        return
+    end
+    local s, c = Monster_card_changer_v2_cfg()
+    local page = Monster_card_changer_v2_page()
+    local busy = Monster_card_changer_v2_busy()
+    local cur = Cc_helper_cardbook_current()
+    local cards = Monster_card_changer_v2_cards(page)
+    local accountwarehouse = ui.GetFrame("accountwarehouse")
+    local wh_open = accountwarehouse ~= nil and accountwarehouse:IsVisible() == 1
+    local sig = {wh_open and 1 or 0, busy and 1 or 0}
+    for _, cc in ipairs(cur) do
+        sig[#sig + 1] = cc.clsid .. ":" .. cc.exp
+    end
+    frame:SetUserValue("MCC2_SIG", table.concat(sig, ","))
+    for i = 1, 10 do
+        local btn = GET_CHILD(frame, "preset_" .. i)
+        if btn then
+            AUTO_CAST(btn)
+            local p = s.presets[i]
+            local pc_cards = Monster_card_changer_v2_cards(i)
+            local n = Cc_helper_cardbook_count(pc_cards)
+            btn:SetSkinName(i == page and "test_pvp_btn" or "test_gray_button")
+            btn:SetText("{ol}{s13}" .. (i == page and "{#FFD900}" or "") .. i .. ". " .. tostring(p and p.name or "") ..
+                            "{/} {#AAAAAA}(" .. n .. "){/}")
+            btn:SetTextTooltip(Cc_helper_cardbook_tooltip(pc_cards))
+        end
+    end
+    local sel = Monster_card_changer_v2_sel()
+    local changed = 0
+    for i = 1, 12 do
+        local keep = sel ~= nil and not sel[i]
+        if not keep and cards[i].clsid ~= 0 and Monster_card_changer_v2_differs(cards[i], cur[i]) then
+            changed = changed + 1
+        end
+        Monster_card_changer_v2_cell(frame, i, cards[i], cur[i], keep)
+    end
+    local head = GET_CHILD(frame, "cells_head")
+    if head then
+        AUTO_CAST(head)
+        head:SetText("{ol}{s13}" .. string.format(Indun_panel_entry_t("%d. %s - 노란 테두리 = 장착하면 바뀌는 칸 (%d)", "%d. %s - 黄色の枠 = 装着で変わる枠 (%d)",
+            "%d. %s - yellow rim = changes on Equip (%d)"), page, tostring(s.presets[page] and s.presets[page].name or ""), changed))
+    end
+    for _, color in ipairs(MCC2.COLORS) do
+        local chk = GET_CHILD(frame, "keep_" .. color)
+        if chk then
+            AUTO_CAST(chk)
+            chk:SetCheck(c[color])
+        end
+    end
+    local status = GET_CHILD(frame, "status")
+    if status then
+        AUTO_CAST(status)
+        local text
+        if busy then
+            text = Indun_panel_entry_t("{#FFD900}카드를 바꾸는 중입니다 - 잠시 기다려 주세요", "{#FFD900}カードを入れ替え中です - お待ちください",
+                "{#FFD900}Swapping cards - please wait")
+        elseif wh_open then
+            text = Indun_panel_entry_t("{#66CCFF}팀 창고 열림{/} - 장착: 모자란 카드를 창고에서 꺼냄{nl}해제: 뺀 카드를 창고에 넣음",
+                "{#66CCFF}チーム倉庫 開{/} - 装着: 足りないカードを倉庫から搬出{nl}解除: 外したカードを倉庫へ",
+                "{#66CCFF}Team warehouse open{/} - Equip fetches missing cards{nl}Remove stores the removed cards")
+        else
+            text = Indun_panel_entry_t("{#BBBBBB}팀 창고 닫힘{/} - 장착: 인벤토리의 카드만 씀{nl}해제: 뺀 카드는 인벤토리로",
+                "{#BBBBBB}チーム倉庫 閉{/} - 装着: インベントリのカードのみ{nl}解除: 外したカードはインベントリへ",
+                "{#BBBBBB}Team warehouse closed{/} - Equip uses bag cards only{nl}Remove leaves cards in the bag")
+        end
+        status:SetText("{ol}{s13}" .. text)
+    end
+    for _, name in ipairs({"save_btn", "equip_btn", "remove_btn", "rename"}) do
+        local btn = GET_CHILD(frame, name)
+        if btn then
+            btn:SetEnable(busy and 0 or 1)
+        end
+    end
+end
+
+-- 12칸 그림의 한 칸: 윗줄 1~6(빨강 · 파랑), 아랫줄 7~12(보라 · 초록) / one cell of the 12-cell picture
+function Monster_card_changer_v2_cell(frame, i, card, cur, keep)
+    local col = (i - 1) % 6
+    local x = 16 + col * 52 + (col >= 3 and 8 or 0)
+    local y = MCC2.CELL_Y + math.floor((i - 1) / 6) * 66
+    local mark = not keep and card.clsid ~= 0 and Monster_card_changer_v2_differs(card, cur)
+    local rim = mark and 2 or 1
+    local pw, ph = 44 - rim * 2, 62 - rim * 2
+    local back = frame:CreateOrGetControl("picture", "cell_back" .. i, x, y, 44, 62)
+    AUTO_CAST(back)
+    back:SetEnableStretch(1)
+    back:SetImage("fullwhite")
+    back:Resize(44, 62)
+    back:SetColorTone(mark and "FFFFD900" or MCC2.TONES[Monster_card_changer_v2_color_of(i)])
+    back:EnableHitTest(0)
+    local img = Cc_helper_cardbook_image(card.clsid)
+    local pic = frame:CreateOrGetControl("picture", "cell_pic" .. i, x + rim, y + rim, pw, ph)
+    AUTO_CAST(pic)
+    pic:SetOffset(x + rim, y + rim)
+    pic:SetImage(img or "fullwhite")
+    pic:SetEnableStretch(1)
+    pic:Resize(pw, ph)
+    if img then
+        pic:SetColorTone(keep and "FF555555" or "FFFFFFFF")
+    else
+        pic:SetColorTone("FF111111")
+    end
+    pic:EnableHitTest(1)
+    local tip = string.format("{ol}%d. %s{nl}%s: %s{nl}%s: %s", i, Cc_helper_cardbook_slot_name(i), Indun_panel_entry_t("프리셋", "プリセット", "Preset"),
+        Monster_card_changer_v2_card_text(card), Indun_panel_entry_t("지금", "現在", "Now"), Monster_card_changer_v2_card_text(cur))
+    if keep then
+        tip = tip .. "{nl}{#AAAAAA}" .. Indun_panel_entry_t("유지하는 색 - 장착 · 해제 때 건드리지 않음", "維持する色 - 装着 · 解除で触らない",
+            "Kept colour - left alone by Equip and Remove")
+    elseif card.clsid == 0 then
+        tip = tip .. "{nl}{#AAAAAA}" .. Indun_panel_entry_t("프리셋이 빈칸 - 장착하면 이 칸의 카드가 빠집니다(유지 색이 하나라도 있으면 그대로)",
+            "プリセットが空き - 装着でこの枠のカードは外れます(維持の色が1つでもあればそのまま)",
+            "Empty in the preset - Equip empties this slot (left as is when any colour is kept)")
+    elseif mark then
+        tip = tip .. "{nl}{#FFD900}" .. Indun_panel_entry_t("장착하면 바뀌는 칸", "装着で変わる枠", "Changes on Equip")
+    end
+    pic:SetTextTooltip(tip)
+    local num = frame:CreateOrGetControl("richtext", "cell_num" .. i, x + 4, y + 2, 20, 14)
+    AUTO_CAST(num)
+    num:SetText("{ol}{s12}" .. (keep and "{#888888}" or "{#FFFFFF}") .. i)
+    num:EnableHitTest(0)
+end
+
+function Monster_card_changer_v2_select(frame, ctrl, str, num)
+    g.mcc2_page = tonumber(num) or 1
+    local top = Monster_card_changer_v2_frame()
+    if not top then
+        return
+    end
+    local s = Monster_card_changer_v2_cfg()
+    local edit = GET_CHILD(top, "name_edit")
+    if edit then
+        AUTO_CAST(edit)
+        edit:SetText(tostring(s.presets[g.mcc2_page] and s.presets[g.mcc2_page].name or ""))
+    end
+    Monster_card_changer_v2_refresh(top)
+end
+
+function Monster_card_changer_v2_rename()
+    local top = Monster_card_changer_v2_frame()
+    if not top then
+        return
+    end
+    local edit = GET_CHILD(top, "name_edit")
+    if not edit then
+        return
+    end
+    AUTO_CAST(edit)
+    local text = TRIM_STRING_WITH_SPACING(edit:GetText() or "")
+    if text == "" then
+        ui.SysMsg(ClMsg("InvalidStringOrUnderMinLen"))
+        return
+    end
+    local s = Monster_card_changer_v2_cfg()
+    local page = Monster_card_changer_v2_page()
+    if not s.presets[page] then
+        return
+    end
+    s.presets[page].name = text
+    Monster_card_changer_save_settings()
+    Monster_card_changer_v2_refresh(top)
+end
+
+function Monster_card_changer_v2_color(frame, ctrl, str, num)
+    local _, c = Monster_card_changer_v2_cfg()
+    if c[str] == nil then
+        return
+    end
+    AUTO_CAST(ctrl)
+    c[str] = ctrl:IsChecked() == 1 and 1 or 0
+    Monster_card_changer_save_settings()
+    Monster_card_changer_v2_refresh()
+end
+
+-- [지금 카드 저장]: 바뀌는 칸을 보여 주고 묻는다 / show the slots that change, then ask
+function Monster_card_changer_v2_save_msg()
+    if Monster_card_changer_v2_busy() then
+        return
+    end
+    local s = Monster_card_changer_v2_cfg()
+    local page = Monster_card_changer_v2_page()
+    local cards = Monster_card_changer_v2_cards(page)
+    local cur = Cc_helper_cardbook_current()
+    local lines = {}
+    for i = 1, 12 do
+        if cards[i].clsid ~= cur[i].clsid or cards[i].exp ~= cur[i].exp then
+            lines[#lines + 1] = string.format("%d: %s → %s", i, Monster_card_changer_v2_card_text(cards[i]),
+                Monster_card_changer_v2_card_text(cur[i]))
+        end
+    end
+    if #lines == 0 then
+        ui.SysMsg(Indun_panel_entry_t("{ol}[MCC] 지금 낀 카드가 이 프리셋과 같습니다", "{ol}[MCC] 今のカードはこのプリセットと同じです",
+            "{ol}[MCC] The equipped cards already match this preset"))
+        return
+    end
+    local msg = string.format(Indun_panel_entry_t("지금 낀 카드를 '%s' 에 저장할까요?{nl}바뀌는 칸 %d (프리셋 → 지금){nl} {nl}",
+        "今のカードを「%s」に保存しますか?{nl}変わる枠 %d (プリセット → 今){nl} {nl}", "Save the equipped cards to '%s'?{nl}%d slots change (preset → now){nl} {nl}"),
+        tostring(s.presets[page].name), #lines) .. table.concat(lines, "{nl}")
+    ui.MsgBox(msg, string.format("Monster_card_changer_v2_save(%d)", page), "None")
+end
+
+function Monster_card_changer_v2_save(page)
+    local s = Monster_card_changer_v2_cfg()
+    local preset = s.presets[tonumber(page) or 0]
+    if not preset then
+        return
+    end
+    for i = 1, 12 do
+        local card_id, card_lv, card_exp = GETMYCARD_INFO(i - 1)
+        preset.slots[i] = {
+            card_id = card_id or 0,
+            card_exp = card_exp or 0,
+            card_lv = card_lv or 0
+        }
+    end
+    Monster_card_changer_save_settings()
+    ui.SysMsg(string.format(Indun_panel_entry_t("{ol}[MCC] '%s' 에 카드 %d장을 저장했습니다", "{ol}[MCC] 「%s」にカード%d枚を保存しました",
+        "{ol}[MCC] Saved to '%s': %d cards"), tostring(preset.name), Cc_helper_cardbook_count(Monster_card_changer_v2_cards(page))))
+    Monster_card_changer_v2_refresh()
+end
+
+function Monster_card_changer_v2_start(mode, opts)
+    if Monster_card_changer_v2_busy() then
+        ui.SysMsg(Indun_panel_entry_t("{ol}[MCC] 카드를 바꾸는 중입니다", "{ol}[MCC] カード入れ替え中です", "{ol}[MCC] Cards are being swapped"))
+        return
+    end
+    local frame = Monster_card_changer_v2_frame()
+    local btn = frame and GET_CHILD(frame, mode == "take" and "equip_btn" or "remove_btn")
+    opts.tag = "MCC"
+    opts.standalone = true
+    opts.has_sel = true
+    opts.sel = Monster_card_changer_v2_sel()
+    pcall(g.log_to_file, string.format("[mcc2] %s page %d keep=%s", mode, Monster_card_changer_v2_page(),
+        opts.sel and "some" or "none"))
+    Cc_helper_cardbook_start(btn, mode, nil, opts)
+    Monster_card_changer_v2_refresh(frame)
+end
+
+function Monster_card_changer_v2_equip()
+    local page = Monster_card_changer_v2_page()
+    local cards = Monster_card_changer_v2_cards(page)
+    if Cc_helper_cardbook_count(cards) == 0 then
+        ui.SysMsg(Indun_panel_entry_t("{ol}[MCC] 빈 프리셋입니다 - 카드를 빼려면 [해제]", "{ol}[MCC] 空のプリセットです - カードを外すには[解除]",
+            "{ol}[MCC] This preset is empty - use Remove to take cards off"))
+        return
+    end
+    Monster_card_changer_v2_start("take", {
+        cards = cards
+    })
+end
+
+function Monster_card_changer_v2_remove()
+    Monster_card_changer_v2_start("put", {})
+end
+
+-- 엔진이 끝나면(Cc_helper_cardbook_finish 의 standalone) / called by the engine when an MCC run ends
+function Monster_card_changer_v2_done(run, ok)
+    local changed = 0
+    if run.start then
+        local cur = Cc_helper_cardbook_current()
+        for i = 1, 12 do
+            if cur[i].clsid ~= run.start[i].clsid or cur[i].exp ~= run.start[i].exp then
+                changed = changed + 1
+            end
+        end
+    end
+    pcall(g.log_to_file, string.format("[mcc2] %s %s, changed %d", tostring(run.mode), ok and "done" or "FAIL", changed))
+    if ok and changed == 0 and not run.quiet then
+        ui.SysMsg(Indun_panel_entry_t("{ol}[MCC] 바뀐 칸이 없습니다", "{ol}[MCC] 変わった枠はありません", "{ol}[MCC] No slot changed"))
+    end
+    Monster_card_changer_v2_refresh()
 end
 -- monster_card_changer ここまで
 
