@@ -1129,6 +1129,10 @@ g._nexus_addons = {{
     key = "continue_reinforce",
     data = {
         use = 0,
+        -- v1.3.0: 새 재련 창(v2)의 "성공후 계속" · 목표 단계에서 멈춤(기본 꺼짐 · 20) / keep going + target stop
+        keep_going = 0,
+        target_use = 0,
+        target_lv = 20,
         name = "Continue Reinforce",
         frame_use = false,
         config_func = "",
@@ -10638,10 +10642,30 @@ g.continue_reinforce = {
     count = 0,
     premium_mat = false,
     normal_mat = false,
+    cancel = false,
+    chain_pending = false,
+    keep_going = false,
     inv_tbl = {}
 }
 function continue_reinforce_on_init()
     if g.settings.continue_reinforce.use == 0 then
+        return
+    end
+    -- 저장된 "성공후 계속" 을 런타임 값으로 / the saved keep-going switch
+    g.continue_reinforce.keep_going = g.settings.continue_reinforce.keep_going == 1
+    -- 2026-12-15 UI 패치: 새 재련 창에서는 v2 로 돈다(이 구간 끝의 설명). _END_REFORGE_REINFORCE_EXEC 는 클라에서 정의가 사라졌다
+    -- the redesigned reinforce window runs the v2 chain (see the end of this section)
+    if Continue_reinforce_v2_mode() then
+        g.continue_reinforce.cancel = false
+        Continue_reinforce_v2_stop(ui.GetFrame("goddess_equip_manager"), false)
+        g.setup_hook_and_event(g.addon, "GODDESS_EQUIP_MANAGER_OPEN", "Continue_reinforce_v2_on_open", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_REFORGE_TAB_CHANGE", "Continue_reinforce_v2_on_tab", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_REFORGE_REG_ITEM", "Continue_reinforce_v2_on_reg_item", true)
+        g.setup_hook_and_event(g.addon, "GODDESS_MGR_FINISH_REINFORCE_RESULT", "Continue_reinforce_v2_on_finish", true)
+        return
+    end
+    if type(_G["_END_REFORGE_REINFORCE_EXEC"]) ~= "function" then
+        g.patch_skip("Continue_reinforce", "_END_REFORGE_REINFORCE_EXEC / GODDESS_MGR_FINISH_REINFORCE_RESULT")
         return
     end
     g.setup_hook_and_event(g.addon, "GODDESS_MGR_TAB_CHANGE", "Continue_reinforce_GODDESS_MGR_TAB_CHANGE", true)
@@ -10669,6 +10693,12 @@ end
 
 function Continue_reinforce_GODDESS_EQUIP_MANAGER_OPEN()
     local goddess_equip_manager = ui.GetFrame('goddess_equip_manager')
+    -- 새 재련 창: 배치는 v2 가 한다(아래는 옛 창의 컨트롤 — ref_ok_reinforce 등 — 을 쓴다)
+    -- the redesigned window is laid out by v2; the code below uses controls of the old window
+    if Continue_reinforce_v2_mode() then
+        Continue_reinforce_v2_build(goddess_equip_manager)
+        return
+    end
     local reinf_left_bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'reinf_left_bg')
     local reinf_no_msgbox = GET_CHILD_RECURSIVELY(reinf_left_bg, 'reinf_no_msgbox')
     AUTO_CAST(reinf_no_msgbox)
@@ -10815,6 +10845,16 @@ function Continue_reinforce_setting_change(frame, ctrl)
             g.continue_reinforce.use = true
             ctrl:SetImage("test_com_ability_on")
         end
+    elseif ctrl_name == "keep_toggle" then
+        g.continue_reinforce.keep_going = not g.continue_reinforce.keep_going
+        g.settings.continue_reinforce.keep_going = g.continue_reinforce.keep_going and 1 or 0
+        _nexus_addons_save_settings()
+        ctrl:SetImage(g.continue_reinforce.keep_going and "ability_on" or "ability_off")
+    elseif ctrl_name == "target_toggle" then
+        -- 상자를 다시 그리기 전에 칸의 숫자를 먼저 저장한다(다시 그리면 칸이 저장값으로 돌아간다)
+        Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), false)
+        g.settings.continue_reinforce.target_use = g.settings.continue_reinforce.target_use == 1 and 0 or 1
+        _nexus_addons_save_settings()
     elseif ctrl_name == "clear" then
         g.continue_reinforce.rf_count = 0
         local format_string
@@ -11276,6 +11316,574 @@ function Continue_reinforce_GODDESS_MGR_REFORGE_TAB_CHANGE()
         Continue_reinforce_GODDESS_EQUIP_MANAGER_OPEN()
     else
         goddess_equip_manager:RemoveChild("gbox")
+    end
+end
+
+-- ── v1.1.1 §1: 목표 단계에서 멈춤 (yomae_menu v1.1.1 에서 옮김 / ported from yomae_menu v1.1.1) ──
+-- 판정은 하나뿐이다: **지금 단계(Reinforce_2) >= 목표면 강화 요청을 보내지 않는다.**
+-- 실패로 단계가 내려가든 한 번에 2 이상 오르든 목표를 넘겨서 보내는 일은 없다
+-- 저장은 계정 공통(g.settings.continue_reinforce.target_use / target_lv)
+-- one rule everywhere: no request is sent once Reinforce_2 has reached the target
+
+-- 입력할 수 있는 가장 높은 단계. 게임의 GET_MAX_REINFORCE_POINT(장비 레벨) = 30
+-- (shared_item_goddess_reinforce.lua 의 MAX_REINFORCE_POINT). 함수가 없으면 30 으로 본다
+function Continue_reinforce_target_max(goddess_equip_manager)
+    local use_lv = 0
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'ref_slot')
+    if ref_slot ~= nil then
+        use_lv = ref_slot:GetUserIValue('ITEM_USE_LEVEL')
+    end
+    local max = nil
+    if type(GET_MAX_REINFORCE_POINT) == "function" then
+        max = tonumber(GET_MAX_REINFORCE_POINT(use_lv))
+    end
+    if max == nil or max < 1 then
+        max = 30
+    end
+    return max
+end
+
+-- 저장된 목표. 값이 깨져 있으면 기본값 20 으로 본다
+function Continue_reinforce_target_lv()
+    local n = tonumber(g.settings.continue_reinforce.target_lv)
+    if n == nil or n < 1 then
+        return 20
+    end
+    return math.floor(n)
+end
+
+-- 강화 칸에 올린 장비의 지금 단계. 장비가 없으면 nil
+function Continue_reinforce_cur_lv(goddess_equip_manager)
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, 'ref_slot')
+    if ref_slot == nil then
+        return nil
+    end
+    local guid = ref_slot:GetUserValue('ITEM_GUID')
+    if guid == nil or guid == 'None' then
+        return nil
+    end
+    local inv_item = session.GetInvItemByGuid(guid)
+    if inv_item == nil then
+        return nil
+    end
+    local item_obj = GetIES(inv_item:GetObject())
+    if item_obj == nil then
+        return nil
+    end
+    return tonumber(TryGetProp(item_obj, 'Reinforce_2', 0)) or 0
+end
+
+-- true = 목표에 닿았다 → 부른 쪽은 요청을 보내지 않는다. 채팅 한 줄 + debug_log.txt 한 줄을 남긴다
+-- where: "start"(첫 강화 버튼) / "success"(성공 직후) / "keep_going_step" / "chain"(재요청 관문)
+function Continue_reinforce_target_reached(goddess_equip_manager, where)
+    if g.settings.continue_reinforce.target_use ~= 1 then
+        return false
+    end
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if cur == nil then
+        return false
+    end
+    local target = Continue_reinforce_target_lv()
+    if cur < target then
+        return false
+    end
+    g.log_to_file(string.format("creinf stop: lv %d >= target %d (%s)", cur, target, where))
+    local head = "{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}"
+    if where == "start" then
+        CHAT_SYSTEM(head .. string.format(Indun_panel_entry_t("이미 +%d (목표 +%d), 시작하지 않음", "すでに +%d (目標 +%d)、開始しません",
+            "already +%d (target +%d), not starting"), cur, target))
+    else
+        CHAT_SYSTEM(head .. string.format(Indun_panel_entry_t("목표 +%d 도달, 멈춤", "目標 +%d に到達、停止", "target +%d reached, stopped"),
+            target))
+    end
+    return true
+end
+
+-- 입력 칸의 값을 검사해서 저장한다. 1 ~ 최대 단계의 정수만 받는다.
+-- 틀린 값(빈칸 · 0 · 최대 초과)은 저장하지 않고 칸을 저장된 값으로 되돌린다
+-- is_typing: 타이핑 도중에는 칸을 건드리지 않는다(지우고 다시 쓰는 중일 수 있다) — 맞는 값만 조용히 저장한다
+function Continue_reinforce_target_commit(goddess_equip_manager, is_typing)
+    -- 새 재련 창의 상자 이름은 creinf_box(v2), 옛 창은 gbox
+    local gbox = GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box") or
+                     GET_CHILD_RECURSIVELY(goddess_equip_manager, "gbox")
+    if gbox == nil then
+        return
+    end
+    local target_edit = GET_CHILD(gbox, "target_edit")
+    if target_edit == nil then
+        return
+    end
+    AUTO_CAST(target_edit)
+    local saved = Continue_reinforce_target_lv()
+    local max = Continue_reinforce_target_max(goddess_equip_manager)
+    local n = tonumber(target_edit:GetText())
+    if n ~= nil and n == math.floor(n) and n >= 1 and n <= max then
+        if g.settings.continue_reinforce.target_lv ~= n then
+            g.settings.continue_reinforce.target_lv = n
+            _nexus_addons_save_settings()
+        end
+        return
+    end
+    if is_typing then
+        return
+    end
+    target_edit:SetText(tostring(saved))
+    CHAT_SYSTEM("{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}" ..
+                    string.format(Indun_panel_entry_t("목표는 1~%d 사이 숫자만 됩니다 (목표 +%d 유지)",
+            "目標は 1~%d の数字のみです (目標 +%d のまま)", "the target must be a number from 1 to %d (kept +%d)"), max, saved))
+end
+
+-- 타이핑할 때마다: 맞는 값이면 바로 저장
+function Continue_reinforce_target_typed(parent, ctrl)
+    Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), true)
+end
+
+-- Enter · 포커스 아웃: 저장하고, 틀린 값이면 되돌린다
+function Continue_reinforce_target_enter(parent, ctrl)
+    Continue_reinforce_target_commit(ctrl:GetTopParentFrame(), false)
+end
+
+-- 첫 강화 버튼. 게임 버튼의 LBUTTONUP 을 이 함수로 바꿔 달았다(원본 = GODDESS_MGR_REFORGE_REINFORCE_EXEC).
+-- 🔴 연속 강화가 꺼져 있으면 **원본을 그대로 부른다** — 스크립트만 남고 기능이 꺼진 상태에서 게임 버튼이 먹통이 되면 안 된다
+-- the game's own button now lands here; with the feature off it is a plain pass-through
+function Continue_reinforce_start_click(parent, btn)
+    if g.continue_reinforce.use and g.settings.continue_reinforce and g.settings.continue_reinforce.use == 1 then
+        local goddess_equip_manager = parent:GetTopParentFrame()
+        -- 칸에 틀린 값이 남아 있으면 여기서 되돌린다(보이는 숫자와 실제 목표가 어긋나지 않게)
+        Continue_reinforce_target_commit(goddess_equip_manager, false)
+        if Continue_reinforce_target_reached(goddess_equip_manager, "start") then
+            return
+        end
+        if Continue_reinforce_v2_mode() then
+            Continue_reinforce_v2_arm(goddess_equip_manager) -- 이 클릭에서 연쇄가 시작된다(결과 뒤에 v2 가 이어 간다)
+        end
+    end
+    GODDESS_MGR_REFORGE_REINFORCE_EXEC(parent, btn)
+end
+
+-- 창(또는 강화 탭)을 **새로 열 때만** 불린다. 설정 토글이 부르는 재배치와 구별하려고 따로 뒀다.
+-- 🔴 보조제 선택은 창을 닫으면 클라가 비운다 — 그런데 우리 플래그(normal_mat/premium_mat)는
+--    전역이라 켜진 채 남아서, 다시 열면 **아무것도 안 올라갔는데 스위치만 ON** 이었다
+--    (사용자 지적 2026-09-20). 표시와 실제가 어긋나면 사용자는 켠 줄 알고 그냥 강화한다
+
+function Continue_reinforce_update_mat_btns(gbox)
+    if gbox == nil then
+        return
+    end
+    local normal = GET_CHILD(gbox, "normal")
+    if normal ~= nil then
+        AUTO_CAST(normal)
+        normal:SetImage(g.continue_reinforce.normal_mat and "ability_on" or "ability_off")
+    end
+    local premium = GET_CHILD(gbox, "premium")
+    if premium ~= nil then
+        AUTO_CAST(premium)
+        premium:SetImage(g.continue_reinforce.premium_mat and "ability_on" or "ability_off")
+    end
+end
+
+-- ============================================================
+-- 2026-12-15 UI 패치(rev 417421) — 새 재련 창의 연속 강화 (v2)
+--   옛 흐름: [강화] → 결과 연출 → `_END_REFORGE_REINFORCE_EXEC` → [확인](ref_ok_reinforce)으로 칸을 비우고 재료를 다시 올림.
+--            우리는 그 `_END…` 를 훅해서 [확인] · 재료 등록 · [강화] 를 대신 눌렀다.
+--   새 흐름(goddess_equip_manager.lua:1297~1456): 버튼은 [강화](ref_do_reinforce) 하나다. 요청 중에는 버튼이 "처리 중…" 으로 잠기고,
+--            결과가 오면 장비는 칸에 그대로 남고 주재료는 게임이 다시 계산한다. 연출이 끝나면 `GODDESS_MGR_FINISH_REINFORCE_RESULT(serial)`
+--            이 버튼을 다시 연다. 보조제는 성공하면 비워지고 실패하면 고른 것이 남는다.
+--            `_END_REFORGE_REINFORCE_EXEC` · `GODDESS_MGR_REINFORCE_CLEAR_BTN` · `ref_ok_reinforce` 는 없어졌다.
+--   v2: · 첫 클릭은 게임 버튼 그대로(우리 함수가 목표 단계만 보고 **원본을 부른다**)
+--       · `GODDESS_MGR_FINISH_REINFORCE_RESULT` 뒤(원본 먼저)에 이어 갈지 정한다: 실패 → 다시 / 성공 → "성공후 계속" 이 켜져 있고 목표 전이면 다시
+--       · 다시 보낼 때는 게임의 확인창 없는 요청 함수 `_GODDESS_MGR_REFORGE_REINFORCE_EXEC()` 를 부른다(재료 · 잠금 검사는 그 함수와 버튼 상태가 한다)
+--       · 보조제 스위치가 켜져 있으면 보낼 때마다 다시 채운다 — 게임 함수 `GODDESS_MGR_REFORGE_REINFORCE_UPDATE(frame, {guid = 개수})` 로
+--       · 성공/실패는 보내기 직전 단계(Reinforce_2)와 비교해서 안다(새 창에는 REINFORCE_RESULT UserValue 가 없다)
+--   상자는 강화 탭 상자(ref_reinforce_bg) 안, [확인 창 생략] 과 [강화] 사이의 빈 줄에 한 줄로 놓는다 → 탭을 바꾸면 같이 숨는다
+--   옛 클라(`GODDESS_MGR_FINISH_REINFORCE_RESULT` 가 없다)에서는 위쪽의 예전 코드가 그대로 돈다(목표 단계 · 성공후 계속은 v2 에만 있다)
+--   ported from yomae_menu v1.1.5 (with the v1.1.1 target-level stop it builds on); the old client keeps the old code above
+-- ============================================================
+function Continue_reinforce_v2_mode()
+    return type(_G["GODDESS_MGR_FINISH_REINFORCE_RESULT"]) == "function" and
+               type(_G["_GODDESS_MGR_REFORGE_REINFORCE_EXEC"]) == "function"
+end
+
+function Continue_reinforce_v2_on()
+    return g.continue_reinforce.use == true and type(g.settings.continue_reinforce) == "table" and
+               g.settings.continue_reinforce.use == 1
+end
+
+-- 강화 탭이 보이는 중인가 / is the reinforce page showing
+function Continue_reinforce_v2_tab_open(goddess_equip_manager)
+    if not goddess_equip_manager or goddess_equip_manager:IsVisible() == 0 then
+        return false
+    end
+    local bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_reinforce_bg")
+    return bg ~= nil and bg:IsVisible() == 1
+end
+
+function Continue_reinforce_v2_build(goddess_equip_manager)
+    if not goddess_equip_manager then
+        return
+    end
+    local bg = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_reinforce_bg")
+    local reinf_no_msgbox = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_no_msgbox")
+    local ref_do_reinforce = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_do_reinforce")
+    if not bg or not reinf_no_msgbox or not ref_do_reinforce then
+        g.patch_skip("Continue_reinforce", "ref_reinforce_bg / reinf_no_msgbox / ref_do_reinforce")
+        return
+    end
+    -- 메뉴에서 기능을 껐으면(훅은 이번 맵 동안 남아 있다) 우리 상자를 치우고 게임 버튼을 원래대로 돌려놓는다
+    if type(g.settings.continue_reinforce) ~= "table" or g.settings.continue_reinforce.use ~= 1 then
+        bg:RemoveChild("creinf_box")
+        AUTO_CAST(ref_do_reinforce)
+        ref_do_reinforce:SetEventScript(ui.LBUTTONUP, "GODDESS_MGR_REFORGE_REINFORCE_EXEC")
+        return
+    end
+    local on = Continue_reinforce_v2_on()
+    AUTO_CAST(reinf_no_msgbox)
+    if on then
+        reinf_no_msgbox:SetCheck(1) -- 연속 강화는 확인창 없이 보낸다(예전과 같다). 꺼져 있을 때는 사용자가 고른 대로 둔다
+    end
+    AUTO_CAST(ref_do_reinforce)
+    -- 첫 클릭도 목표 판정을 지나게 한다. 그 함수는 **항상 원본을 부른다**(꺼져 있으면 그냥 통과)
+    ref_do_reinforce:SetEventScript(ui.LBUTTONUP, "Continue_reinforce_start_click")
+    local box = bg:CreateOrGetControl("groupbox", "creinf_box", 200, 494, 616, 40)
+    AUTO_CAST(box)
+    box:SetSkinName("None")
+    local use_toggle = box:CreateOrGetControl("picture", "use_toggle", 0, 5, 56, 28)
+    AUTO_CAST(use_toggle)
+    use_toggle:SetImage(g.continue_reinforce.use and "test_com_ability_on" or "test_com_ability_off")
+    use_toggle:SetEnableStretch(1)
+    use_toggle:EnableHitTest(1)
+    use_toggle:SetTextTooltip(Indun_panel_entry_t("{ol}ON/연속 강화를 씁니다{nl}실패하면 성공할 때까지 자동으로 다시 강화합니다",
+        "{ol}ON/Continue Reinfoceを使用", "{ol}ON/Use Continue Reinforce"))
+    use_toggle:SetEventScript(ui.LBUTTONUP, "Continue_reinforce_setting_change")
+    local names = {"normal", "premium", "keep_toggle", "target_toggle"}
+    if not on then
+        for _, name in ipairs(names) do
+            box:RemoveChild(name)
+            box:RemoveChild(name .. "_label")
+        end
+        box:RemoveChild("target_label")
+        box:RemoveChild("target_edit")
+        box:RemoveChild("cancel")
+        return
+    end
+    local function cr_sw(name, x, is_on, scp, tip)
+        local sw = box:CreateOrGetControl("picture", name, x, 12, 40, 16)
+        AUTO_CAST(sw)
+        sw:SetImage(is_on and "ability_on" or "ability_off")
+        sw:SetEnableStretch(1)
+        sw:EnableHitTest(1)
+        sw:SetTextTooltip(tip)
+        sw:SetEventScript(ui.LBUTTONUP, scp)
+    end
+    local normal_tip = Indun_panel_entry_t("{ol}ON/강화 보조제를 자동으로 올려 둡니다", "{ol}ON/強化補助剤をセットします",
+        "{ol}ON/Set the reinforcement aid")
+    local normal_label = box:CreateOrGetControl("richtext", "normal_label", 60, 10, 50, 20)
+    normal_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("보조제", "補助剤", "Aid"))
+    normal_label:SetTextAlign("right", "center")
+    normal_label:SetTextTooltip(normal_tip)
+    cr_sw("normal", 112, g.continue_reinforce.normal_mat, "Continue_reinforce_v2_mat_toggle", normal_tip)
+    local premium_tip = Indun_panel_entry_t("{ol}ON/프리미엄 강화 보조제를 자동으로 올려 둡니다", "{ol}ON/プレミアム強化補助剤をセットします",
+        "{ol}ON/Set the Premium Reinforcement Aid")
+    local premium_label = box:CreateOrGetControl("richtext", "premium_label", 156, 10, 72, 20)
+    premium_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("프리미엄", "プレミアム", "Premium"))
+    premium_label:SetTextAlign("right", "center")
+    premium_label:SetTextTooltip(premium_tip)
+    cr_sw("premium", 230, g.continue_reinforce.premium_mat, "Continue_reinforce_v2_mat_toggle", premium_tip)
+    -- 성공해도 멈추지 않고 계속 올릴지. 재료를 크게 태울 수 있으니 기본은 꺼 둔다
+    local keep_tip = Indun_panel_entry_t("{ol}ON/강화에 성공해도 멈추지 않고{nl}재료가 떨어질 때까지 계속 강화합니다",
+        "{ol}ON/強化に成功しても止まらず{nl}材料が尽きるまで強化し続けます",
+        "{ol}ON/Keep reinforcing after a success{nl}until the materials run out")
+    local keep_label = box:CreateOrGetControl("richtext", "keep_toggle_label", 274, 10, 76, 20)
+    keep_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("성공후 계속", "成功後継続", "Keep going"))
+    keep_label:SetTextAlign("right", "center")
+    keep_label:SetTextTooltip(keep_tip)
+    cr_sw("keep_toggle", 352, g.continue_reinforce.keep_going, "Continue_reinforce_setting_change", keep_tip)
+    local target_tip = Indun_panel_entry_t(
+        "{ol}ON/이 단계에 도달하면 연속 강화를 멈춥니다{nl}이미 이 단계 이상이면 강화를 시작하지 않습니다{nl}숫자 칸에 목표 단계를 직접 입력합니다(1~30)",
+        "{ol}ON/この段階に達すると連続強化を止めます{nl}すでにこの段階以上なら強化を開始しません{nl}数字欄に目標段階を直接入力します(1~30)",
+        "{ol}ON/Stops reinforcing when this level is reached{nl}Does not start if the item is already at or above it{nl}Type the target level in the box (1-30)")
+    local target_label = box:CreateOrGetControl("richtext", "target_label", 396, 10, 48, 20)
+    target_label:SetText("{ol}{s13}" .. Indun_panel_entry_t("목표 +", "目標 +", "Stop +"))
+    target_label:SetTextAlign("right", "center")
+    target_label:SetTextTooltip(target_tip)
+    local target_edit = box:CreateOrGetControl("edit", "target_edit", 446, 9, 28, 22)
+    AUTO_CAST(target_edit)
+    target_edit:SetSkinName("blackbox_op_80")
+    target_edit:SetFontName("white_14_ol")
+    target_edit:SetTextAlign("center", "center")
+    target_edit:SetNumberMode(1)
+    target_edit:SetMaxLen(2)
+    target_edit:SetText(tostring(Continue_reinforce_target_lv()))
+    target_edit:SetTextTooltip(target_tip)
+    target_edit:SetTypingScp("Continue_reinforce_target_typed")
+    target_edit:SetEventScript(ui.ENTERKEY, "Continue_reinforce_target_enter")
+    target_edit:SetEventScript(ui.LOST_FOCUS, "Continue_reinforce_target_enter")
+    cr_sw("target_toggle", 478, g.settings.continue_reinforce.target_use == 1, "Continue_reinforce_setting_change", target_tip)
+    local cancel = box:CreateOrGetControl("button", "cancel", 524, 4, 90, 32)
+    AUTO_CAST(cancel)
+    cancel:SetSkinName("test_red_button")
+    cancel:SetText("{@st41b}{s16}Cancel")
+    cancel:SetTextTooltip(Indun_panel_entry_t("{ol}연속 강화를 멈춥니다{nl}이미 보낸 강화 한 번은 취소되지 않습니다", "{ol}連続強化を中止します",
+        "{ol}Stops the chain{nl}The request already sent still resolves"))
+    cancel:SetEventScript(ui.LBUTTONDOWN, "Continue_reinforce_v2_cancel")
+end
+
+-- 켜 둔 보조제 스위치대로 보조제를 다시 고른다. 꺼진 종류는 지금 고른 개수를 그대로 둔다.
+-- 게임 함수 하나로 반영한다(보조제 줄 · 확률 · 버튼 상태까지 게임이 다시 그린다)
+function Continue_reinforce_v2_apply_mats(goddess_equip_manager, notify)
+    local st = g.continue_reinforce
+    local slotset = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_extra_mat_list")
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    if not slotset or not ref_slot or type(_G["GODDESS_MGR_REFORGE_REINFORCE_UPDATE"]) ~= "function" then
+        return
+    end
+    AUTO_CAST(slotset)
+    local use_lv = ref_slot:GetUserIValue("ITEM_USE_LEVEL")
+    if use_lv == 0 or ref_slot:GetUserValue("ITEM_GUID") == "None" then
+        return
+    end
+    local selections = {}
+    local normals = {}
+    local premium_left = tonumber(GET_MAX_PREMIUM_SUB_REVISION_COUNT(use_lv)) or 0
+    local normal_left = tonumber(GET_MAX_SUB_REVISION_COUNT(use_lv)) or 0
+    for i = 0, slotset:GetSlotCount() - 1 do
+        local slot = slotset:GetSlotByIndex(i)
+        local guid = slot:GetUserValue("ITEM_GUID")
+        if slot:GetIcon() ~= nil and guid ~= nil and guid ~= "None" then
+            local inv_item = session.GetInvItemByGuid(guid)
+            if inv_item and inv_item.isLockState ~= true then
+                local kind = slot:GetUserValue("MAT_TYPE")
+                local picked = slot:GetSelectCount()
+                if kind == "premium" and st.premium_mat then
+                    local n = math.min(inv_item.count, premium_left)
+                    if n > 0 then
+                        selections[guid] = n
+                        premium_left = premium_left - n
+                    end
+                elseif kind == "normal" and st.normal_mat then
+                    local item_obj = GetIES(inv_item:GetObject())
+                    local lv = item_obj and tonumber(string.match(item_obj.ClassName, "_([%d]+)_")) or 0
+                    table.insert(normals, {
+                        guid = guid,
+                        count = inv_item.count,
+                        level = lv
+                    })
+                elseif picked > 0 then
+                    selections[guid] = math.min(picked, inv_item.count)
+                end
+            end
+        end
+    end
+    -- 일반 보조제는 낮은 레벨 것부터 쓴다(예전과 같다)
+    table.sort(normals, function(a, b)
+        return a.level < b.level
+    end)
+    local used_higher = false
+    for _, mat in ipairs(normals) do
+        if normal_left <= 0 then
+            break
+        end
+        local n = math.min(mat.count, normal_left)
+        if n > 0 then
+            selections[mat.guid] = n
+            normal_left = normal_left - n
+            if mat.level > use_lv then
+                used_higher = true
+            end
+        end
+    end
+    GODDESS_MGR_REFORGE_REINFORCE_UPDATE(goddess_equip_manager, selections)
+    if notify and used_higher then
+        imcAddOn.BroadMsg("NOTICE_Dm_!", Indun_panel_entry_t("같은 레벨 보조제가 없습니다{nl}상위 레벨 보조제를 씁니다",
+            "同レベルの補助材がありません{nl}上位レベルの補助剤を使用します", "No same-level aid available{nl}Using a higher-level aid"), 2.5)
+    end
+end
+
+-- 보조제 스위치 클릭
+function Continue_reinforce_v2_mat_toggle(parent, ctrl)
+    local st = g.continue_reinforce
+    local name = ctrl:GetName()
+    if name == "normal" then
+        st.normal_mat = not st.normal_mat
+    elseif name == "premium" then
+        st.premium_mat = not st.premium_mat
+    else
+        return
+    end
+    local goddess_equip_manager = ctrl:GetTopParentFrame()
+    Continue_reinforce_update_mat_btns(GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box"))
+    -- 요청이 가 있는 동안에는 건드리지 않는다(다음 회차 직전에 다시 채운다)
+    if st.chain_pending then
+        return
+    end
+    -- 끈 종류는 고른 것을 비운다: 그 종류의 칸 선택을 0 으로 만든 뒤 다시 계산한다
+    local slotset = GET_CHILD_RECURSIVELY(goddess_equip_manager, "reinf_extra_mat_list")
+    if slotset then
+        AUTO_CAST(slotset)
+        local off_kind = (name == "normal" and not st.normal_mat) and "normal" or
+                             ((name == "premium" and not st.premium_mat) and "premium" or nil)
+        if off_kind then
+            for i = 0, slotset:GetSlotCount() - 1 do
+                local slot = slotset:GetSlotByIndex(i)
+                if slot:GetUserValue("MAT_TYPE") == off_kind and slot:GetSelectCount() > 0 then
+                    slot:SetSelectCount(0)
+                    slot:Select(0)
+                end
+            end
+        end
+    end
+    Continue_reinforce_v2_apply_mats(goddess_equip_manager, true)
+end
+
+-- 연쇄를 끝낸다. 보조제 스위치도 끈다(예전과 같다: 끝난 뒤 다음 강화가 보조제를 저절로 태우지 않게)
+function Continue_reinforce_v2_stop(goddess_equip_manager, clear_mats)
+    local st = g.continue_reinforce
+    st.v2_chain = nil
+    st.chain_pending = false
+    st.v2_lv = nil
+    st.v2_guid = nil
+    if not goddess_equip_manager then
+        return
+    end
+    goddess_equip_manager:StopUpdateScript("Continue_reinforce_v2_step")
+    if clear_mats and (st.normal_mat or st.premium_mat) then
+        st.normal_mat = false
+        st.premium_mat = false
+        Continue_reinforce_update_mat_btns(GET_CHILD_RECURSIVELY(goddess_equip_manager, "creinf_box"))
+        if Continue_reinforce_v2_tab_open(goddess_equip_manager) and
+            type(_G["GODDESS_MGR_REFORGE_REINFORCE_UPDATE"]) == "function" then
+            GODDESS_MGR_REFORGE_REINFORCE_UPDATE(goddess_equip_manager) -- 고른 보조제를 비운다
+        end
+    end
+end
+
+function Continue_reinforce_v2_cancel()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    local was_running = g.continue_reinforce.v2_chain == true
+    -- 이미 보낸 요청의 결과는 게임이 처리한다. 연쇄 표시를 내렸으므로 그 뒤로 이어 가지 않는다
+    Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    if was_running then
+        g.log_to_file("creinf v2: cancel")
+    end
+    ui.SysMsg(Indun_panel_entry_t("{ol}연속 강화를 멈췄습니다", "{ol}連続強化を中止しました", "{ol}Continuous Reinforcement Cancelled"))
+end
+
+-- 게임 [강화] 버튼을 눌렀을 때(Continue_reinforce_start_click 이 부른다): 이 장비 · 이 단계에서 연쇄를 시작한다고 적어 둔다
+function Continue_reinforce_v2_arm(goddess_equip_manager)
+    local st = g.continue_reinforce
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if not ref_slot or cur == nil then
+        st.v2_chain = nil
+        return
+    end
+    st.v2_chain = true
+    st.v2_lv = cur
+    st.v2_guid = ref_slot:GetUserValue("ITEM_GUID")
+end
+
+-- 훅: GODDESS_MGR_FINISH_REINFORCE_RESULT(원본이 먼저 돌아 버튼이 다시 열린 뒤). 이어 갈지만 정하고, 보내는 일은 타이머 걸음이 한다
+function Continue_reinforce_v2_on_finish(my_frame, my_msg)
+    local st = g.continue_reinforce
+    if not st.v2_chain then
+        return
+    end
+    st.chain_pending = false
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return
+    end
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    if not ref_slot or cur == nil or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false) -- 칸의 장비가 바뀌었다
+        return
+    end
+    local success = st.v2_lv ~= nil and cur > st.v2_lv
+    if success then
+        -- 목표에 닿았거나 "성공후 계속" 이 꺼져 있으면 성공한 자리에서 멈춘다(기본)
+        if Continue_reinforce_target_reached(goddess_equip_manager, "success") or not st.keep_going then
+            Continue_reinforce_v2_stop(goddess_equip_manager, true)
+            return
+        end
+    end
+    goddess_equip_manager:RunUpdateScript("Continue_reinforce_v2_step", success and 0.5 or 0.2)
+end
+
+-- 타이머 걸음(훅 · 방송 밖): 보조제를 다시 채우고 한 번 더 보낸다. RunUpdateScript 핸들러라 반드시 0 을 돌려준다
+function Continue_reinforce_v2_step(goddess_equip_manager)
+    local st = g.continue_reinforce
+    if not st.v2_chain then
+        return 0
+    end
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return 0
+    end
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    local ref_do_reinforce = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_do_reinforce")
+    if not ref_slot or not ref_do_reinforce or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+        return 0
+    end
+    if st.normal_mat or st.premium_mat then
+        Continue_reinforce_v2_apply_mats(goddess_equip_manager, false)
+    end
+    -- 보내기 직전에 한 번 더 본다(기다리는 사이에 목표를 바꿨을 수 있다)
+    if Continue_reinforce_target_reached(goddess_equip_manager, "chain") then
+        Continue_reinforce_v2_stop(goddess_equip_manager, true)
+        return 0
+    end
+    local cur = Continue_reinforce_cur_lv(goddess_equip_manager)
+    AUTO_CAST(ref_do_reinforce)
+    -- 게임이 버튼을 잠갔으면(재료 부족 · 장비 잠김 · 더 올릴 수 없음 · 아직 처리 중) 보내지 않는다
+    if cur == nil or ref_do_reinforce:IsEnable() ~= 1 then
+        g.log_to_file("creinf v2: stop (button disabled: materials / lock / max)")
+        CHAT_SYSTEM("{#FFDD55}" .. Indun_panel_entry_t("[강화] ", "[強化] ", "[Reinforce] ") .. "{/}" ..
+                        Indun_panel_entry_t("재료가 모자라거나 더 강화할 수 없어 멈춤", "材料不足または強化不可のため停止",
+                "stopped: not enough materials or cannot reinforce further"))
+        Continue_reinforce_v2_stop(goddess_equip_manager, true)
+        return 0
+    end
+    st.v2_lv = cur
+    st.chain_pending = true
+    _GODDESS_MGR_REFORGE_REINFORCE_EXEC()
+    return 0
+end
+
+-- 훅: 창을 열 때 — 보조제 선택은 게임이 비우므로 우리 스위치도 꺼진 채로 시작한다
+function Continue_reinforce_v2_on_open()
+    local st = g.continue_reinforce
+    st.normal_mat = false
+    st.premium_mat = false
+    Continue_reinforce_v2_stop(ui.GetFrame("goddess_equip_manager"), false)
+    Continue_reinforce_v2_build(ui.GetFrame("goddess_equip_manager"))
+end
+
+-- 훅: 재련 탭(강화 / 업그레이드 / 연성 / 진화)을 바꿀 때 — 연쇄를 끝내고, 강화 탭이면 상자를 맞춘다
+function Continue_reinforce_v2_on_tab()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    if Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        Continue_reinforce_v2_build(goddess_equip_manager)
+    end
+end
+
+-- 훅: 칸에 장비를 올렸을 때 — 다른 장비면 연쇄를 끝내고, 켜 둔 보조제 스위치대로 채운다
+function Continue_reinforce_v2_on_reg_item()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not Continue_reinforce_v2_on() or not Continue_reinforce_v2_tab_open(goddess_equip_manager) then
+        return
+    end
+    local st = g.continue_reinforce
+    local ref_slot = GET_CHILD_RECURSIVELY(goddess_equip_manager, "ref_slot")
+    if st.v2_chain and (not ref_slot or ref_slot:GetUserValue("ITEM_GUID") ~= st.v2_guid) then
+        Continue_reinforce_v2_stop(goddess_equip_manager, false)
+    end
+    Continue_reinforce_v2_build(goddess_equip_manager)
+    if (st.normal_mat or st.premium_mat) and not st.chain_pending then
+        Continue_reinforce_v2_apply_mats(goddess_equip_manager, true)
     end
 end
 -- continue_reinforce ここまで
@@ -19179,10 +19787,57 @@ function goddess_icor_manager_on_init()
         Goddess_icor_manager_frame_init()
     end
     g.addon:RegisterMsg("ESCAPE_PRESSED", "Goddess_icor_manager_list_close")
+    -- 2026-12-15 UI 패치: 새 클라에서는 게임의 각인 창을 **건드리지 않는다**(아래 Goddess_icor_manager_new_ui 의 설명).
+    --   · `_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC` 통째 대체를 걸지 않는다 — 걸면 게임의 [저장] 확인이 우리 옛 코드로 가서 먹통이 된다
+    --   · GODDESS_EQUIP_MANAGER_OPEN 뒤의 "창 되돌리기"(1270x900 으로 키우고 컨트롤을 옮김)를 걸지 않는다
+    --   · 대신 저장이 끝났을 때(ON_SUCCESS_RANDOMOPTION_ENGRAVE_ICOR, 원본 먼저) 우리 목록을 다시 그린다
+    if Goddess_icor_manager_new_ui() then
+        g.setup_hook_and_event(g.addon, "ON_SUCCESS_RANDOMOPTION_ENGRAVE_ICOR", "Goddess_icor_manager_on_engrave_saved", true)
+        return
+    end
     g.setup_hook(Goddess_icor_manager__GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC,
         "_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC")
     g.setup_hook_and_event(g.addon, "GODDESS_EQUIP_MANAGER_OPEN", "Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN",
         true)
+end
+
+-- 2026-12-15 UI 패치(rev 417421~): 각인 탭이 통째로 새로 만들어졌다(상태는 클라 파일의 local 표라 밖에서 끼워 넣을 수 없다).
+--   새 클라에서는 게임의 장비 관리 창을 키우거나 옮기지 않고, 각인 저장 요청을 대체하지 않는다.
+--   목록 · 한 부위 부여(E 버튼) · 세트 적용은 서버 요청(ICOR_PRESET_ENGRAVE_APPLY)으로, "각인 저장" 은 게임의 각인 탭을 연다
+-- new client: the engrave tab was rebuilt; we no longer reshape the game's window or replace its save request
+function Goddess_icor_manager_new_ui()
+    return type(_G["GODDESS_MGR_ENGRAVE_REFRESH"]) == "function"
+end
+
+-- 훅: 각인 저장이 끝났을 때(원본 먼저) — 우리 목록이 떠 있으면 다시 그린다 / redraw our list after a save
+function Goddess_icor_manager_on_engrave_saved()
+    local gim = ui.GetFrame(addon_name_lower .. "gim")
+    if gim and gim:IsVisible() == 1 then
+        local page = gim:GetUserIValue("PAGE")
+        if page == 0 then
+            page = 1
+        end
+        Goddess_icor_manager_list_init(nil, nil, nil, page)
+    end
+end
+
+-- 새 클라의 "각인 저장": 게임 장비 관리 창의 각인 탭(main_tab 1)을 연다 / open the game's engrave tab
+function Goddess_icor_manager_open_engrave_tab()
+    local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    if not goddess_equip_manager then
+        return
+    end
+    local was_open = goddess_equip_manager:IsVisible() == 1
+    if not was_open then
+        goddess_equip_manager:ShowWindow(1)
+    end
+    local main_tab = GET_CHILD_RECURSIVELY(goddess_equip_manager, "main_tab")
+    if main_tab then
+        AUTO_CAST(main_tab)
+        main_tab:SelectTab(1)
+    end
+    CLEAR_GODDESS_EQUIP_MANAGER(goddess_equip_manager)
+    TOGGLE_GODDESS_EQUIP_MANAGER_TAB(goddess_equip_manager, 1)
 end
 
 function Goddess_icor_manager_frame_init()
@@ -19192,7 +19847,8 @@ function Goddess_icor_manager_frame_init()
     if g.settings.goddess_icor_manager.use == 0 then
         return
     end
-    local icor_pic = inventory:CreateOrGetControl("picture", "icor_pic", 440, 345, 30, 30)
+    local icor_pic_x, icor_pic_y = g.inv_btn_xy("icor_pic", 440, 345)
+    local icor_pic = inventory:CreateOrGetControl("picture", "icor_pic", icor_pic_x, icor_pic_y, 30, 30)
     AUTO_CAST(icor_pic) -- 11201008
     local icor_cls = GetClassByType("Item", 11201008)
     icor_pic:SetImage(icor_cls.Icon)
@@ -19471,18 +20127,25 @@ function Goddess_icor_manager_equip_gbox_init(gim)
         local level = info.GetLevel(session.GetMyHandle())
         local setting_num = level * 30
         local setting_num2 = level * 15
-        local child_title = GET_CHILD(child_frame, "title", "ui::CRichText"):GetText()
-        local titletext = status_gb:CreateOrGetControl("richtext", "titletext" .. i, 10, i * 30 - 20)
-        titletext:SetText("{ol}" .. child_title)
-        titletext:AdjustFontSizeByWidth(230)
-        local child_stat = GET_CHILD(child_frame, "stat", "ui::CRichText"):GetText()
-        local stattext = status_gb:CreateOrGetControl("richtext", "stattext" .. i, 240, i * 30 - 20)
-        if i <= 4 or (i >= 9 and i <= 13) then
-            stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num .. ")")
-        elseif i >= 5 and i <= 8 then
-            stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num2 .. ")")
-        elseif i >= 14 then
-            stattext:SetText("{ol}" .. child_stat)
+        -- 2026-12-15 UI 패치: F1 창이 다시 만들어져 이 줄(title · stat)이 없을 수 있다 → 없는 줄은 건너뛴다
+        local title_ctrl = child_frame and GET_CHILD(child_frame, "title", "ui::CRichText")
+        local stat_ctrl = child_frame and GET_CHILD(child_frame, "stat", "ui::CRichText")
+        if title_ctrl and stat_ctrl then
+            local child_title = title_ctrl:GetText()
+            local titletext = status_gb:CreateOrGetControl("richtext", "titletext" .. i, 10, i * 30 - 20)
+            titletext:SetText("{ol}" .. child_title)
+            titletext:AdjustFontSizeByWidth(230)
+            local child_stat = stat_ctrl:GetText()
+            local stattext = status_gb:CreateOrGetControl("richtext", "stattext" .. i, 240, i * 30 - 20)
+            if i <= 4 or (i >= 9 and i <= 13) then
+                stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num .. ")")
+            elseif i >= 5 and i <= 8 then
+                stattext:SetText("{ol}" .. child_stat .. " {#FFFFFF}(" .. setting_num2 .. ")")
+            elseif i >= 14 then
+                stattext:SetText("{ol}" .. child_stat)
+            end
+        else
+            g.patch_skip("Goddess_icor_manager", "status 창의 " .. status_str .. " 줄")
         end
     end
     local inventory = ui.GetFrame("inventory")
@@ -19490,6 +20153,20 @@ function Goddess_icor_manager_equip_gbox_init(gim)
 end
 
 function Goddess_icor_manager_list_close(frame)
+    -- 새 클라: ESC 메시지마다 불린다. 우리 목록 창이 없으면 아무것도 안 하고, 있으면 그것만 닫는다
+    -- (게임 창의 레이어 · 표시는 우리가 바꾸지 않았으니 되돌릴 것도 없다. 전에는 ESC 마다 F1 창과 장비 관리 창을 숨겼다)
+    if Goddess_icor_manager_new_ui() then
+        local gim_frame = ui.GetFrame(addon_name_lower .. "gim")
+        if not gim_frame then
+            return
+        end
+        local inv = ui.GetFrame("inventory")
+        if inv then
+            inv:SetLayerLevel(95) -- 무기 바꾸기 걸음이 122 로 올려 둔 것
+        end
+        ui.DestroyFrame(addon_name_lower .. "gim")
+        return
+    end
     local status = ui.GetFrame("status")
     status:ShowWindow(0)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
@@ -19647,18 +20324,21 @@ function Goddess_icor_manager_swap_weapon()
     local inventory = ui.GetFrame("inventory")
     inventory:ShowWindow(1)
     local gim = ui.GetFrame(addon_name_lower .. "gim")
-    local RH = GET_CHILD_RECURSIVELY(inventory, "RH")
-    local LH = GET_CHILD_RECURSIVELY(inventory, "LH")
-    local RH_SUB = GET_CHILD_RECURSIVELY(inventory, "RH_SUB")
-    local LH_SUB = GET_CHILD_RECURSIVELY(inventory, "LH_SUB")
+    local RH = g.equip_slot("RH")
+    local LH = g.equip_slot("LH")
+    local RH_SUB = g.equip_slot("RH_SUB")
+    local LH_SUB = g.equip_slot("LH_SUB")
     local function goddess_icor_manager_swap_guid(slot_name, bool)
-        local icon = slot_name:GetIcon()
+        local icon = slot_name and slot_name:GetIcon()
         if bool then
             if icon then
                 return true
             else
                 return nil
             end
+        end
+        if not icon then
+            return nil
         end
         local icon_info = icon:GetInfo()
         local icon_guid = icon_info:GetIESID()
@@ -19770,6 +20450,15 @@ function Goddess_icor_manager_swap_weapon_run(ctrl)
 end
 
 function Goddess_icor_manager_icor_save_open(parent, ctrl)
+    -- 새 클라: 우리 창 안의 저장 화면은 만들 수 없다(각인 탭의 상태가 클라 파일 local) → 게임의 각인 탭을 연다
+    -- new client: the in-list save panel cannot be built any more; open the game's engrave tab instead
+    if Goddess_icor_manager_new_ui() then
+        local ok, err = pcall(Goddess_icor_manager_open_engrave_tab)
+        if not ok then
+            g.log_to_file("[gim] engrave tab open FAILED: " .. tostring(err))
+        end
+        return
+    end
     parent:ShowWindow(0)
     local inputstring = ui.GetFrame("inputstring")
     AUTO_CAST(inputstring)
@@ -20204,8 +20893,11 @@ function Goddess_icor_manager_set_change_action(ctrl_key, spot_names, step)
         Goddess_icor_manager_set_change(nil, nil, nil, ctrl_key, step)
         return
     end
+    -- 옛 클라에서는 장비 관리 창을 띄운 채 요청했다. 새 클라에서는 띄우지 않는다(띄우면 강화 탭으로 열려 목록 창 뒤에 남는다)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
-    goddess_equip_manager:ShowWindow(1)
+    if goddess_equip_manager and not Goddess_icor_manager_new_ui() then
+        goddess_equip_manager:ShowWindow(1)
+    end
     local spot_name = string.match(spot_names, "^:::([A-Z0-9_]+)")
     if spot_name then
         spot_names = string.gsub(spot_names, "^:::" .. spot_name, "", 1)
@@ -20280,13 +20972,38 @@ end
 
 function Goddess_icor_manager_equip_button(parent, ctrl, slot_index_str, page_index)
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
+    local target_slot_index = tonumber(slot_index_str)
+    -- 새 클라: 부위 체크 줄(rand_slot_<부위>)과 GODDESS_MGR_RANDOMOPTION_APPLY_OPEN 이 없다 →
+    --   세트 적용(Goddess_icor_manager_set_change_action)과 같은 방식으로 착용 장비의 guid 로 바로 요청한다.
+    --   요청 꼴은 게임의 _GODDESS_MGR_RANDOMOPTION_APPLY_EXEC 와 같다: 아이템 1개 + 인수(부위, 프리셋 번호)
+    if Goddess_icor_manager_new_ui() then
+        local slot_info = g.gim_slot_list[target_slot_index]
+        local tgt_item = slot_info and session.GetEquipItemBySpot(item.GetEquipSpotNum(slot_info.slot_name))
+        local guid = tgt_item and tgt_item:GetIESID()
+        if not guid or guid == "None" or guid == "0" then
+            ui.SysMsg(ClMsg("NoSelectedItem"))
+            return
+        end
+        if tgt_item.isLockState == true then
+            ui.SysMsg(ClMsg("MaterialItemIsLock"))
+            return
+        end
+        session.ResetItemList()
+        session.AddItemID(guid, 1)
+        local args = NewStringList()
+        args:Add(slot_info.slot_name)
+        args:Add(page_index)
+        item.DialogTransaction("ICOR_PRESET_ENGRAVE_APPLY", session.GetItemIDList(), "", args)
+        local cur_page = ctrl:GetUserIValue("PAGE")
+        ReserveScript(string.format("Goddess_icor_manager_list_init(nil,nil,nil, %d)", cur_page), g.gim_settings.delay or 0.5)
+        return
+    end
     if not goddess_equip_manager then
         return
     end
     goddess_equip_manager:ShowWindow(1)
     GODDESS_MGR_RANDOMOPTION_APPLY_OPEN(goddess_equip_manager)
     session.ResetItemList()
-    local target_slot_index = tonumber(slot_index_str)
     local arg_list = NewStringList()
     local apply_cnt = 0
     for i = 1, #g.gim_slot_list do
@@ -20328,6 +21045,10 @@ function Goddess_icor_manager_equip_button(parent, ctrl, slot_index_str, page_in
 end
 
 function Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN(my_frame, my_msg)
+    -- 새 클라에서는 게임 창을 바꾸지 않으므로 되돌릴 것이 없다(훅도 걸지 않지만, 불려도 아무것도 안 하게 여기서도 막는다)
+    if Goddess_icor_manager_new_ui() then
+        return
+    end
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     goddess_equip_manager:Resize(1270, 900)
     goddess_equip_manager:SetGravity(ui.LEFT, ui.CENTER_VERT)
@@ -20372,6 +21093,20 @@ function Goddess_icor_manager_GODDESS_EQUIP_MANAGER_OPEN(my_frame, my_msg)
 end
 
 function Goddess_icor_manager__GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC()
+    -- 새 클라에서는 이 대체를 걸지 않는다. 그래도 불렸다면 게임 원본으로 넘긴다
+    if Goddess_icor_manager_new_ui() then
+        local orig = g.FUNCS and g.FUNCS["_GODDESS_MGR_RANDOMOPTION_ENGRAVE_ICOR_EXEC"]
+        -- 함수 동일 비교로 "원본이 우리 자신인가" 를 보지 않는다(가드가 전역 이름을 래퍼로 바꾼다) → 다시 들어오면 끊는다
+        if type(orig) == "function" and not g.gim_engrave_busy then
+            g.gim_engrave_busy = true
+            local ok, err = pcall(orig)
+            g.gim_engrave_busy = nil
+            if not ok then
+                error(err, 0)
+            end
+        end
+        return
+    end
     local goddess_equip_manager = ui.GetFrame("goddess_equip_manager")
     if not goddess_equip_manager then
         return
