@@ -1562,9 +1562,9 @@ g._nexus_addons_trans = {
         kr = "{ol}마켓에서의 거래 내역 표시"
     },
     ["monster_card_changer"] = {
-        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入",
-        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out",
-        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입"
+        ja = "{ol}モンスターカードプリセットを使いやすくします{nl}カード自動着脱、自動搬出入{nl}{#FFCC00}※ゲームUI改編パッチ(カードプリセットがF1へ移動)の後は停止中",
+        etc = "{ol}Improve usability of monster card presets{nl}Automatic card equipping/unequipping, automatic transfer in/out{nl}{#FFCC00}* Paused after the game UI update (card presets moved into F1)",
+        kr = "{ol}몬스터 카드 프리셋을 사용하기 쉽게 개선{nl}카드 자동 장착/해제, 자동 반출입{nl}{#FFCC00}※게임 UI 개편 패치(카드 프리셋이 F1 로 이동) 뒤로는 쉬는 중"
     },
     ["my_buffs_control"] = {
         ja = "{ol}バフ欄を移動可能にして、選択したバフを非表示にします{nl}街では動作しません",
@@ -1622,9 +1622,9 @@ g._nexus_addons_trans = {
         kr = "{ol}ebisuke님 제작{nl}벨니스 랭킹을 숨깁니다{nl}TAB 키를 누르면 랭킹 표시"
     },
     ["status_point_check"] = {
-        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示",
-        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points",
-        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시"
+        ja = "{ol}torahamuさん作成{nl}ステータスポイントがもらえるクエストのクリア状況表示{nl}{#FFCC00}※ゲームUI改編パッチ(ステータス画面の作り直し)の後はボタンが出ません",
+        etc = "{ol}Created by torahamu{nl}Display the clear status of quests that grant status points{nl}{#FFCC00}* No button after the game UI update (the status window was rebuilt)",
+        kr = "{ol}torahamu님 제작{nl}스탯 포인트 획득 퀘스트의 클리어 상황 표시{nl}{#FFCC00}※게임 UI 개편 패치(스탯 창 재설계) 뒤로는 버튼이 나오지 않음"
     },
     ["another_warehouse"] = {
         ja = "{ol}ebisukeさん作成{nl}チーム倉庫改造アドオンの保守改造版",
@@ -18970,7 +18970,9 @@ function Indun_list_viewer_job_slot(indun_list_viewer, data, y)
         end
     end
     local tooltip_text = "{ol}" .. table.concat(tooltip_parts, "{nl}")
-    if g.login_name == pc_name then
+    -- 2026-12-15 UI 패치: 새 클라에는 대표 직업 고르기(STATUS_OPEN_CLASS_DROPLIST · STATUS_SELET_REPRESENTATION_CLASS)가 없다 → 우클릭을 달지 않는다
+    -- the representative-class picker is gone from the new client; no right-click then
+    if g.login_name == pc_name and type(_G["STATUS_OPEN_CLASS_DROPLIST"]) == "function" then
         local r_click_text = (g.lang == "Japanese") and "右クリック: 表示アイコン選択" or
                                  "Right-click: Select Display Icon"
         tooltip_text = tooltip_text .. "{nl} {nl}" .. r_click_text
@@ -24829,25 +24831,54 @@ function No_check_inventory_frame_init()
             end
         end
     end
+    if not inventory then
+        return
+    end
     local searchSkin = GET_CHILD_RECURSIVELY(inventory, "searchSkin")
+    local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
+    -- 2026-12-15 UI 패치: 새 인벤의 검색 줄은 자물쇠 · 검색칸(423) · 정리 · 필터로 꽉 차 있고 오른쪽 정렬이다.
+    --   옛 방식(검색칸을 284 로 줄이고 SetMargin 으로 밀어 그 옆에 버튼, 꺼져 있으면 317 로 되돌림)은 새 줄을 깨뜨린다
+    --   — 기능을 꺼 둔 사람의 검색 줄까지. → 새 인벤에서는 검색칸을 건드리지 않고 버튼을 제목 줄에 놓는다
+    -- new inventory: never resize the search box (even with the feature off); the button goes to the title row
+    local fixed_inv = g.inv_is_fixed()
+    if fixed_inv then
+        if searchGbox then
+            DESTROY_CHILD_BYNAME(searchGbox, "btn")
+        end
+        if g.settings.no_check.use ~= 1 then
+            DESTROY_CHILD_BYNAME(inventory, "no_check_btn")
+            g.inv_title_layout_later()
+            return
+        end
+    elseif not searchSkin or not searchGbox then
+        g.patch_skip("No_check", "inventory searchSkin/searchGbox")
+        return
+    end
     if g.settings.no_check.use == 1 then -- !
-        local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
-        local btn = searchGbox:CreateOrGetControl("button", "btn", 160, -3, 35, 38)
+        local btn
+        if fixed_inv then
+            local nc_x, nc_y = g.inv_btn_xy("no_check_btn", 482, 7)
+            btn = inventory:CreateOrGetControl("button", "no_check_btn", nc_x, nc_y, 30, 30)
+        else
+            btn = searchGbox:CreateOrGetControl("button", "btn", 160, -3, 35, 38)
+        end
         AUTO_CAST(btn)
-        searchSkin:Resize(284, 30)
-        searchSkin:SetMargin(38, 0, 0, 5)
+        if not fixed_inv then
+            searchSkin:Resize(284, 30)
+            searchSkin:SetMargin(38, 0, 0, 5)
+        end
         btn:SetSkinName("test_pvp_btn")
-        local tool_tip = g.lang == "Japanese" and
-                             "{ol}[No Check]{nl}左クリック: アイテム連続フレーム表示{nl}右クリック: ゴミ箱フレーム表示" or
-                             "{ol}[No Check]{nl}Left Click: Item continuous frame display{nl}Right Click: Trash frame display"
+        local tool_tip = Indun_panel_entry_t(
+            "{ol}[No Check]{nl}좌클릭: 아이템 연속 사용 창{nl}우클릭: 휴지통 창",
+            "{ol}[No Check]{nl}左クリック: アイテム連続フレーム表示{nl}右クリック: ゴミ箱フレーム表示",
+            "{ol}[No Check]{nl}Left Click: Item continuous frame display{nl}Right Click: Trash frame display")
         btn:SetTextTooltip(tool_tip)
-        btn:SetText("{img equipment_info_btn_mark2 32 32}")
+        btn:SetText(fixed_inv and "{img equipment_info_btn_mark2 26 26}" or "{img equipment_info_btn_mark2 32 32}")
         btn:SetEventScript(ui.LBUTTONUP, "No_check_continuous_use_frame")
         btn:SetEventScript(ui.RBUTTONUP, "No_check_delete_item_frame")
     else
         searchSkin:Resize(317, 30)
         searchSkin:SetMargin(5, 0, 0, 5)
-        local searchGbox = GET_CHILD_RECURSIVELY(inventory, "searchGbox")
         DESTROY_CHILD_BYNAME(searchGbox, "btn")
     end
 end
@@ -25168,7 +25199,9 @@ function No_check_BEFORE_APPLIED_YESSCP_OPEN_BASIC_MSG(my_frame, my_msg)
         end
         local inventory = ui.GetFrame("inventory")
         inventory:SetUserValue("REQ_USE_ITEM_GUID", inv_item:GetIESID())
-        REQUEST_SUMMON_BOSS_TX()
+        -- 2026-12-15 UI 패치: 새 원본은 REQUEST_SUMMON_BOSS_TX(itemGuid) — guid 를 넘기지 않으면 아무것도 안 쓴다
+        --   (옛 원본은 인수가 없고 위 UserValue 를 읽는다 → 둘 다 해 두면 양쪽에서 돈다)
+        REQUEST_SUMMON_BOSS_TX(inv_item:GetIESID())
     else
         g.FUNCS["BEFORE_APPLIED_YESSCP_OPEN_BASIC_MSG"](inv_item)
     end
@@ -25177,6 +25210,11 @@ end
 function No_check_CARD_SLOT_EQUIP(my_frame, my_msg)
     local slot, item, group_name_str = g.get_event_args(my_msg)
     if g.settings.no_check.use == 1 then
+        -- 새 원본(rev 417421)의 첫 검사: 카드첩이 "work" 모드면 장착하지 않는다 / mirror the new guard
+        local card_frame = slot and slot:GetTopParentFrame()
+        if card_frame and card_frame:GetUserValue("F1_CARD_MODE") == "work" then
+            return
+        end
         local item_obj = GetIES(item:GetObject())
         if item_obj.GroupName == "Card" then
             local slot_index = CARD_SLOT_GET_SLOT_INDEX(group_name_str, slot:GetSlotIndex())
@@ -25245,13 +25283,15 @@ function No_check_GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(my_frame, my_msg)
             local price = gem_numarg1 * 100
             local clmsg = 'None'
             local msg_cls_name = ''
-            if TryGetProp(gem_cls, 'GemType', 'None') == 'Gem_High_Color' then
+            -- 새 원본(rev 417421)은 에테르 젬을 GroupName 으로, 옵션 수를 MAX_RANDOM_OPTION_COUNT 로 본다(옛 원본: GemType · 4)
+            if TryGetProp(gem_cls, 'GemType', 'None') == 'Gem_High_Color' or
+                TryGetProp(gem_cls, 'GroupName', 'None') == 'Gem_High_Color' then
                 _GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(index)
             else
                 local pc = GetMyPCObject()
                 local is_gem_remove_care = IS_GEM_EXTRACT_FREE_CHECK(pc)
                 local free_gem = nil
-                for optionIdx = 1, 4 do
+                for optionIdx = 1, tonumber(_G["MAX_RANDOM_OPTION_COUNT"]) or 4 do
                     free_gem = GET_GEM_PROPERTY_TEXT(item_obj, optionIdx, index)
                     if free_gem then
                         _GODDESS_MGR_SOCKET_REQ_GEM_REMOVE(index)
@@ -25363,10 +25403,15 @@ function No_check_BEFORE_APPLIED_NON_EQUIP_ITEM_OPEN(my_frame, my_msg)
         end
         inventory:SetUserValue("REQ_USE_ITEM_GUID", inv_item:GetIESID())
         if item_obj.Script == 'SCR_SUMMON_MONSTER_FROM_CARDBOOK' then
-            REQUEST_SUMMON_BOSS_TX()
+            REQUEST_SUMMON_BOSS_TX(inv_item:GetIESID())
         elseif item_obj.Script == 'SCR_QUEST_CLEAR_LEGEND_CARD_LIFT' then
             local textmsg = string.format("[ %s ]{nl}%s", item_obj.Name, ScpArgMsg("Use_Item_LegendCard_Slot_Open2"))
-            ui.MsgBox_NonNested(textmsg, item_obj.Name, "REQUEST_SUMMON_BOSS_TX", "None")
+            -- 새 원본과 같은 꼴: INV_ITEM_YES_SCP 가 "REQUEST_SUMMON_BOSS_TX('<guid>')" 를 만든다(옛 클라에는 없다 → 이름만)
+            local yes_scp = "REQUEST_SUMMON_BOSS_TX"
+            if type(_G["INV_ITEM_YES_SCP"]) == "function" then
+                yes_scp = INV_ITEM_YES_SCP("REQUEST_SUMMON_BOSS_TX", inv_item)
+            end
+            ui.MsgBox_NonNested(textmsg, item_obj.Name, yes_scp, "None")
             return
         end
     else
@@ -31554,7 +31599,8 @@ function Aethergem_manager_frame_init()
     local inventory = ui.GetFrame('inventory')
     local item_cls = GetClassByType('Item', 850006)
     local icon_img = GET_ITEM_ICON_IMAGE(item_cls, 'Icon')
-    local btn_pic = inventory:CreateOrGetControl('picture', "btn_pic", 470, 345, 30, 30)
+    local btn_pic_x, btn_pic_y = g.inv_btn_xy("btn_pic", 470, 345)
+    local btn_pic = inventory:CreateOrGetControl('picture', "btn_pic", btn_pic_x, btn_pic_y, 30, 30)
     AUTO_CAST(btn_pic)
     btn_pic:SetImage(icon_img)
     btn_pic:SetEnableStretch(1)
@@ -31907,8 +31953,8 @@ function Aethergem_manager_operation(inventory, btn_pic)
     local count = 0
     local is_equip = true
     for _, slot_name in ipairs(equips) do
-        local equip_slot = GET_CHILD_RECURSIVELY(inventory, slot_name)
-        local icon = equip_slot:GetIcon()
+        local equip_slot = g.equip_slot(slot_name)
+        local icon = equip_slot and equip_slot:GetIcon()
         if icon then
             local icon_info = icon:GetInfo()
             local guid = icon_info:GetIESID()
@@ -31995,19 +32041,20 @@ function Job_change_helper_frame_init()
     end
     local inventory = ui.GetFrame('inventory')
     DO_WEAPON_SLOT_CHANGE(inventory, 1)
-    local toggle = inventory:CreateOrGetControl("button", "job_change_helper_toggle", 388, 345, 25, 30)
+    local toggle_x, toggle_y = g.inv_btn_xy("job_change_helper_toggle", 388, 345)
+    local toggle = inventory:CreateOrGetControl("button", "job_change_helper_toggle", toggle_x, toggle_y, 25, 30)
     AUTO_CAST(toggle)
     if not g.job_change_helper_mode then
         toggle:SetSkinName("test_red_button")
         toggle:Resize(30, 30)
-        toggle:SetPos(388, 345)
+        toggle:SetPos(toggle_x, toggle_y)
         toggle:SetText("{img equipment_info_btn_mark2 30 25}")
         toggle:SetEventScript(ui.LBUTTONUP, "Job_change_helper_unequip")
         toggle:SetTextTooltip(g.lang == "Japanese" and "{ol}装備を全部外します" or "{ol}Remove all equipment")
     else
         toggle:SetSkinName("baseyellow_btn")
         toggle:Resize(35, 35)
-        toggle:SetPos(388, 342)
+        toggle:SetPos(toggle_x, toggle_y - 3)
         toggle:SetText("{ol}{img equipment_info_btn_mark2 30 25}")
         toggle:SetEventScript(ui.LBUTTONUP, "Job_change_helper_equip")
         toggle:SetEventScript(ui.RBUTTONUP, "Job_change_helper_modechange")
