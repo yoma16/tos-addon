@@ -675,6 +675,18 @@ function g.patch_skip(feature, what)
     g.log_to_file(string.format("[patch] %s: %s 없음 -> 건너뜀 (2026-12-15 UI 패치)", tostring(feature), tostring(what)))
 end
 
+-- HUD 편집기(새 클라의 hud_editor)가 이 창의 자리를 맡고 있나 = 사용자가 HUD 편집기에서 그 창 자리를 저장했다.
+--   v1.3.0 정책: 맡고 있으면 nexus 는 그 창을 SetPos 하지 않는다(편집기에 저장한 자리를 덮어쓰지 않는다)
+-- true when the client's HUD editor holds a saved position for this frame; nexus then leaves its position alone
+function g.hud_editor_owns(frame_name)
+    local fn = _G["HUD_EDITOR_IS_MANAGED"]
+    if type(fn) ~= "function" then
+        return false
+    end
+    local ok, owned = pcall(fn, frame_name, true)
+    return ok and owned == true
+end
+
 -- ============================================================
 -- 옛 인벤 분류표 (2026-12-15) — g.item_old_category(item_cls)
 --   옛 인벤 · 팀 창고 목록의 "종류 탭 > 트리 그룹 > 분류 슬롯셋" 은 ies 의 inven_baseid 표(164줄)에서 나왔다.
@@ -16926,13 +16938,19 @@ function other_character_skill_list_on_init()
         g.ocsl_layer = _G["current_layer"]
     end
     if g.settings.other_character_skill_list.use == 0 then
-        if _G["other_character_skill_list_frame_open"] == _G["Other_character_skill_list_frame_open"] then
+        -- v1.3.0(yomae_menu v1.1.5 에서): 전에는 `_G[소문자 이름] == _G[대문자 이름]` 으로 "우리가 넣은 별칭인가" 를 봤다. 에러 가드가
+        --   대문자 이름을 래퍼로 바꾸면 그 뒤로는 늘 다르다고 나와 별칭을 못 지운다(재귀는 아니다 — 지우기만 안 된다).
+        --   → 넣은 함수 값을 g 에 적어 두고 그것과 비교한다(다른 애드온이 같은 이름을 쓰면 건드리지 않는다)
+        local alias = _G["other_character_skill_list_frame_open"]
+        if alias ~= nil and (alias == g.ocsl_alias or alias == _G["Other_character_skill_list_frame_open"]) then
             _G["other_character_skill_list_frame_open"] = nil
+            g.ocsl_alias = nil
         end
     else
         if type(_G["Other_character_skill_list_frame_open"]) == "function" then
             if type(_G["other_character_skill_list_frame_open"]) ~= "function" then
-                _G["other_character_skill_list_frame_open"] = _G["Other_character_skill_list_frame_open"]
+                g.ocsl_alias = _G["Other_character_skill_list_frame_open"]
+                _G["other_character_skill_list_frame_open"] = g.ocsl_alias
             end
         end
     end
@@ -17568,16 +17586,26 @@ end
 
 function Other_character_skill_list_ESCAPE_PRESSED()
     local ocsl = ui.GetFrame(addon_name_lower .. "ocsl")
+    if not ocsl then
+        return
+    end
     Other_character_skill_list_frame_close(ocsl)
 end
 
 function Other_character_skill_list_frame_close(parent)
+    if not parent then
+        return
+    end
     local ocsl = parent:GetTopParentFrame()
     ui.DestroyFrame(ocsl:GetName())
-    Other_character_skill_list_char_report_close()
+    -- 캐릭터 상세 창(…ocsl_report)도 같이 닫는다. 전에는 인수 없이 불러 여기서도 nil 을 찔렀다
+    Other_character_skill_list_char_report_close(ui.GetFrame(addon_name_lower .. "ocsl_report"))
 end
 
 function Other_character_skill_list_char_report_close(parent, ctrl, str, num)
+    if not parent then
+        return
+    end
     local report = parent:GetTopParentFrame()
     ui.DestroyFrame(report:GetName())
 end
@@ -18190,13 +18218,19 @@ function indun_list_viewer_on_init()
         Indun_list_viewer_save_current_char_counts()
     end
     if g.settings.indun_list_viewer.use == 0 then
-        if _G["indun_list_viewer_title_frame_open"] == _G["Indun_list_viewer_title_frame_open"] then
+        -- v1.3.0(yomae_menu v1.1.5 에서): 전에는 `_G[소문자 이름] == _G[대문자 이름]` 으로 "우리가 넣은 별칭인가" 를 봤다. 에러 가드가
+        --   대문자 이름을 래퍼로 바꾸면 그 뒤로는 늘 다르다고 나와 별칭을 못 지운다(재귀는 아니다 — 지우기만 안 된다).
+        --   → 넣은 함수 값을 g 에 적어 두고 그것과 비교한다(다른 애드온이 같은 이름을 쓰면 건드리지 않는다)
+        local alias = _G["indun_list_viewer_title_frame_open"]
+        if alias ~= nil and (alias == g.ilv_alias or alias == _G["Indun_list_viewer_title_frame_open"]) then
             _G["indun_list_viewer_title_frame_open"] = nil
+            g.ilv_alias = nil
         end
     else
         if type(_G["Indun_list_viewer_title_frame_open"]) == "function" then
             if type(_G["indun_list_viewer_title_frame_open"]) ~= "function" then
-                _G["indun_list_viewer_title_frame_open"] = _G["Indun_list_viewer_title_frame_open"]
+                g.ilv_alias = _G["Indun_list_viewer_title_frame_open"]
+                _G["indun_list_viewer_title_frame_open"] = g.ilv_alias
             end
         end
     end
@@ -18731,10 +18765,16 @@ end
 
 function Indun_list_viewer_ESCAPE_PRESSED()
     local indun_list_viewer = ui.GetFrame(addon_name_lower .. "indun_list_viewer")
+    if not indun_list_viewer then
+        return
+    end
     Indun_list_viewer_close(indun_list_viewer)
 end
 
 function Indun_list_viewer_close(parent, ctrl, str, num)
+    if not parent then
+        return
+    end
     local indun_list_viewer = parent:GetTopParentFrame()
     ui.DestroyFrame(indun_list_viewer:GetName())
     if num == 1 then
@@ -22148,16 +22188,30 @@ function Sub_slotset_SET_QUEST_CTRL_TEXT(my_frame, my_msg)
     end
     nametxt:SetText(font .. color .. quest_ies.Name)
     leveltxt:SetText(color .. "Lv " .. quest_ies.Level)]]
-    local rect = leveltxt:GetMargin()
-    leveltxt:SetMargin(rect.left - 10, rect.top, rect.right, rect.bottom)
+    -- 2026-12-15 UI 패치: 퀘스트 창(F5)이 "퀘스트 일지" 로 다시 만들어졌다.
+    --   옛 줄(quest_list_oneline, 레벨이 왼쪽)에서는 레벨 글자를 10px 밀고 그 옆(78,5)에 귀환 아이콘 칸을 놓았다.
+    --   새 줄은 ① 목록 줄 quest_list_oneline(440x48: 퀘스트 표시 13,13 · 이름 43~ · 레벨은 오른쪽 끝)
+    --            ② 추적 줄 quest_index_row(작은 줄 — questmark 가 없다. v1.1.5 로그의 "local 'questmark'" nil 에러가 이 줄)
+    --   → 추적 줄은 건너뛰고, 목록 줄에서는 레벨을 건드리지 않고 퀘스트 표시 아래 왼쪽 구석(2,27)에 칸을 놓는다
     local questmark = GET_CHILD(quest_ctrl, "questmark")
-    AUTO_CAST(questmark)
-    local image_name = questmark:GetImageName()
+    if not leveltxt or not questmark then
+        return
+    end
+    local new_journal = type(_G["QUEST_JOURNAL_ROW_HOVER"]) == "function"
+    if not new_journal then
+        local rect = leveltxt:GetMargin()
+        leveltxt:SetMargin(rect.left - 10, rect.top, rect.right, rect.bottom)
+    end
     local result = SCR_QUEST_CHECK_C(GetMyPCObject(), quest_ies.ClassName)
     if (result == 'POSSIBLE' and quest_ies.POSSI_WARP == 'YES') or
         (result == 'PROGRESS' and quest_ies.PROG_WARP == 'YES') or
         (result == 'SUCCESS' and quest_ies.SUCC_WARP == 'YES') then
-        local slot = quest_ctrl:CreateOrGetControl("slot", "slot", 78, 5, 20, 20)
+        local slot
+        if new_journal then
+            slot = quest_ctrl:CreateOrGetControl("slot", "slot", 2, 27, 20, 20)
+        else
+            slot = quest_ctrl:CreateOrGetControl("slot", "slot", 78, 5, 20, 20)
+        end
         AUTO_CAST(slot)
         slot:EnablePop(1)
         slot:EnableDrop(0)
@@ -27568,6 +27622,156 @@ function My_buffs_control_load_settings()
     end
 end
 
+-- ============================================================
+-- 2026-12-15 UI 패치(rev 417421) — 새 클라의 내 버프 줄 (yomae_menu v1.1.5 의 방식을 옮김)
+--   옛 BUFF_ON_MSG: 메시지 하나에 버프 하나를 넣고 뺀다(COMMON_BUFF_MSG ADD/REMOVE) → 우리는 훅 뒤에서 숨길 버프를 REMOVE 했다.
+--   새 BUFF_ON_MSG(addon.ipf/buff/buff.lua:880): 메시지마다 **세 줄을 전부 다시 그린다**(info.GetBuffIndexed 로 훑어
+--     SHOW_PERSONAL_BUFF). 옛 방식대로 하나만 REMOVE 하면 다음 메시지에서 숨긴 버프가 전부 되살아난다.
+--   새 방식: 원본이 버프마다 묻는 BUFF_CHECK_SEPARATELIST(true = 이 줄에 안 그린다)에 얹는다.
+--     · My_buffs_control_buff_on_msg_redraw 가 BUFF_ON_MSG 자리에 들어가 **원본을 그대로 부르되**, 부르는 동안만
+--       g.mbc_filtering 을 세운다 → My_buffs_control_check_separatelist 가 숨길 버프에 true 를 돌려준다
+--     · 버프 함수를 우리가 다시 부르지 않는다(방송 · REMOVE · 훑기 없음) → 재귀 고리가 생길 자리가 없다
+--     · 🔴 걸었는지는 전역 이름이 아니라 **우리가 건 함수 값**(g.mbc_*_installed)과 비교한다. 다른 것이 걸려 있으면
+--       그것을 원본으로 다시 걸되, 그때 생길 수 있는 고리(우리 → 그 래퍼 → 우리)는 재진입 깃발이 끊는다
+--     · 다시 맞추기(설정을 바꿨을 때 등) = 원본을 "GAME_START" 로 한 번 부른다(원본의 전체 다시 그리기 경로)
+--   옛 클라(BUFF_SET_HUD_SCALE 가 없다)에서는 아래를 쓰지 않고 예전 훅 방식 그대로 돈다
+-- new client: hide buffs by answering BUFF_CHECK_SEPARATELIST during the game's own full redraw
+-- ============================================================
+function My_buffs_control_redraw_mode()
+    return type(_G["BUFF_SET_HUD_SCALE"]) == "function"
+end
+
+-- 이 버프를 내 버프 줄에서 숨기는가(보이기로 한 버프만 보인다. 디버프는 늘 보인다)
+function My_buffs_control_hides(buff_id)
+    local cfg = g.my_buffs_control_settings
+    if type(cfg) ~= "table" or type(cfg.buffs) ~= "table" then
+        return false
+    end
+    if cfg.buffs[tostring(buff_id)] == 1 then
+        return false
+    end
+    local cls = GetClassByType("Buff", buff_id)
+    if not cls or cls.Group1 == "Debuff" or cls.Group1 == "Deuff" then
+        return false
+    end
+    return true
+end
+
+-- BUFF_ON_MSG 자리에 들어간다. 원본은 항상 부른다 / always runs the original; only raises the filter flag around it
+function My_buffs_control_buff_on_msg_redraw(frame, msg, arg_str, arg_num)
+    local orig = g.mbc_redraw_orig
+    if type(orig) ~= "function" then
+        return
+    end
+    -- 고리 차단: 이 함수 안에서 다시 들어왔다 → 처음 잡아 둔 게임 함수로 바로 간다
+    if g.mbc_in_redraw then
+        local first = g.mbc_redraw_first
+        if type(first) == "function" then
+            return first(frame, msg, arg_str, arg_num)
+        end
+        return
+    end
+    -- 꺼짐 · 마을이면 깃발을 세우지 않는다 = 게임 그대로
+    local on = type(g.settings) == "table" and type(g.settings.my_buffs_control) == "table" and
+                   g.settings.my_buffs_control.use == 1 and g.get_map_type() ~= "City"
+    g.mbc_in_redraw = true
+    g.mbc_filtering = on and true or nil
+    local ok, err = pcall(orig, frame, msg, arg_str, arg_num)
+    g.mbc_filtering = nil
+    g.mbc_in_redraw = nil
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- BUFF_CHECK_SEPARATELIST 자리에 들어간다. 다시 그리기 동안(g.mbc_filtering)만 숨길 버프에 true.
+-- 분리 버프창이 물을 때는 깃발이 없으므로 원래 값이다(숨긴 버프가 분리 버프창으로 가지 않는다)
+function My_buffs_control_check_separatelist(buff_id)
+    if g.mbc_check_busy then
+        local first = g.mbc_check_first
+        if type(first) == "function" then
+            return first(buff_id)
+        end
+        if buff_id == nil then
+            return
+        end
+        return ui.buff.IsBuffSeparate(buff_id) == 1
+    end
+    local orig = g.mbc_check_orig
+    local res
+    if type(orig) == "function" then
+        g.mbc_check_busy = true
+        local ok, value = pcall(orig, buff_id)
+        g.mbc_check_busy = nil
+        if not ok then
+            error(value, 0)
+        end
+        res = value
+    else
+        if buff_id == nil then
+            return
+        end
+        res = ui.buff.IsBuffSeparate(buff_id) == 1
+    end
+    if res ~= true and g.mbc_filtering == true and buff_id ~= nil and My_buffs_control_hides(buff_id) then
+        return true
+    end
+    return res
+end
+
+-- true = 새 클라이고 걸었다(또는 이미 걸려 있다)
+function My_buffs_control_redraw_install()
+    if not My_buffs_control_redraw_mode() then
+        return false
+    end
+    g.mbc_filtering = nil
+    g.mbc_in_redraw = nil
+    g.mbc_check_busy = nil
+    local cur = _G["BUFF_ON_MSG"]
+    local cur_check = _G["BUFF_CHECK_SEPARATELIST"]
+    if type(cur) ~= "function" or type(cur_check) ~= "function" then
+        g.patch_skip("My_buffs_control", "BUFF_ON_MSG / BUFF_CHECK_SEPARATELIST")
+        return false
+    end
+    if g.mbc_redraw_installed == nil or cur ~= g.mbc_redraw_installed then
+        if g.mbc_redraw_first == nil then
+            g.mbc_redraw_first = cur -- 처음 본 게임 함수 / the first game function seen
+        end
+        g.mbc_redraw_orig = cur
+        g.mbc_redraw_installed = My_buffs_control_buff_on_msg_redraw
+        _G["BUFF_ON_MSG"] = g.mbc_redraw_installed
+    end
+    if g.mbc_check_installed == nil or cur_check ~= g.mbc_check_installed then
+        if g.mbc_check_first == nil then
+            g.mbc_check_first = cur_check
+        end
+        g.mbc_check_orig = cur_check
+        g.mbc_check_installed = My_buffs_control_check_separatelist
+        _G["BUFF_CHECK_SEPARATELIST"] = g.mbc_check_installed
+    end
+    return true
+end
+
+-- 내 버프 줄 전체를 지금 설정대로 다시 그린다. false = 옛 클라(부른 쪽이 예전 처리를 한다)
+function My_buffs_control_redraw_now()
+    if not My_buffs_control_redraw_mode() then
+        return false
+    end
+    local buff_frame = ui.GetFrame("buff")
+    local fn = _G["BUFF_ON_MSG"]
+    if buff_frame and type(fn) == "function" then
+        fn(buff_frame, "GAME_START", "", 0)
+    end
+    return true
+end
+
+-- 설정창의 [HUD 편집] 버튼: 새 클라는 버프 창의 자리 · 크기를 게임 HUD 편집기가 맡는다
+function My_buffs_control_hud_editor_open()
+    if type(_G["HUD_EDITOR_OPEN"]) == "function" then
+        HUD_EDITOR_OPEN()
+    end
+end
+
 function my_buffs_control_on_init()
     if not g.my_buffs_control_settings then
         My_buffs_control_load_settings()
@@ -27585,6 +27789,17 @@ function my_buffs_control_on_init()
         My_buffs_control_save_settings()
         g.my_buffs_control_is_change = false
     end
+    -- 새 클라: 훅 · 방송 대신 다시 그리기에 얹는다(위 설명). 켜져 있을 때만 건다 — 한 번 걸면 끈 뒤에는 그냥 통과한다
+    -- new client: ride the game's redraw instead of hooking (installed only while the feature is on)
+    if My_buffs_control_redraw_mode() then
+        if g.settings.my_buffs_control.use == 1 and My_buffs_control_redraw_install() then
+            g.addon:RegisterMsg("BUFF_ADD", "My_buffs_control_BUFF_ADD")
+            -- 입장 때 게임이 이미 한 번 그렸다 → 입장 처리 밖에서 한 번 다시 그린다
+            local _nexus_addons = ui.GetFrame("_nexus_addons")
+            _nexus_addons:RunUpdateScript("My_buffs_control_delayed_init", 1.0)
+        end
+        return
+    end
     if g.get_map_type() == 'City' then
         return
     end
@@ -27601,6 +27816,10 @@ function My_buffs_control_delayed_init(_nexus_addons)
 end
 
 function My_buffs_control_common_buff_msg()
+    -- 새 클라: 게임의 전체 다시 그리기 한 번이면 끝난다(켜짐 · 꺼짐 · 마을 모두 같은 경로)
+    if My_buffs_control_redraw_now() then
+        return
+    end
     local buff_frame = ui.GetFrame("buff")
     local my_handle = session.GetMyHandle()
     local buff_count = info.GetBuffCount(my_handle)
@@ -27712,7 +27931,11 @@ function My_buffs_control_reset_ui()
     local buff = ui.GetFrame("buff")
     if buff then
         AUTO_CAST(buff)
-        buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+        -- 새 클라(HUD 편집기가 있다)에서는 꺼져 있을 때 버프 창 자리를 건드리지 않는다(게임 · 편집기 자리 그대로)
+        -- new client: with the feature off the buff frame position is left to the game / HUD editor
+        if type(_G["HUD_EDITOR_IS_MANAGED"]) ~= "function" then
+            buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+        end
         buff:RemoveChild("lock_slot")
         g.my_buffs_control_settings.lock = true
         buff:EnableHittestFrame(0)
@@ -27729,7 +27952,10 @@ function My_buffs_control_frame()
     local buff = ui.GetFrame("buff")
     AUTO_CAST(buff)
     buff:SetEventScript(ui.LBUTTONUP, "My_buffs_control_end_drag")
-    if g.get_map_type() ~= 'City' then
+    -- v1.3.0: HUD 편집기에 버프 창 자리를 저장해 두었으면 그 자리를 덮어쓰지 않는다 / never override a HUD editor position
+    if g.hud_editor_owns("buff") then
+        -- 편집기 자리를 그대로 둔다
+    elseif g.get_map_type() ~= 'City' then
         buff:SetPos(g.my_buffs_control_settings.custom_x, g.my_buffs_control_settings.custom_y)
     else
         buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
@@ -27813,11 +28039,22 @@ function My_buffs_control_setting_menu()
     AUTO_CAST(text)
     text:SetText(g.lang == "Japanese" and "{ol}{#FF0000}※街では全て表示します" or
                      "{ol}{#FF0000}※Show all in town")
+    -- 새 클라: 버프 창의 자리 · 크기는 게임 HUD 편집기에서 / new client: position and size live in the HUD editor
+    if type(_G["HUD_EDITOR_OPEN"]) == "function" then
+        local hud_btn = gbox:CreateOrGetControl('button', 'hud_btn', 145, 50, 80, 30)
+        AUTO_CAST(hud_btn)
+        hud_btn:SetText("{ol}HUD")
+        hud_btn:SetTextTooltip(Indun_panel_entry_t("{ol}게임 HUD 편집기를 엽니다(버프 창 자리 · 크기)",
+            "{ol}ゲームのHUD編集を開きます(バフ欄の位置・サイズ)", "{ol}Opens the game HUD editor (buff frame position / size)"))
+        hud_btn:SetEventScript(ui.LBUTTONUP, "My_buffs_control_hud_editor_open")
+    end
 end
 
 function My_buffs_control_original_position()
     local buff = ui.GetFrame("buff")
-    buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+    if not g.hud_editor_owns("buff") then
+        buff:SetPos(g.my_buffs_control_settings.default_x, g.my_buffs_control_settings.default_y)
+    end
     g.my_buffs_control_settings.custom_x = g.my_buffs_control_settings.default_x
     g.my_buffs_control_settings.custom_y = g.my_buffs_control_settings.default_y
     My_buffs_control_save_settings()
@@ -27936,6 +28173,10 @@ function My_buffs_control_buff_toggle(frame, ctrl, str_buff_id, num)
         g.my_buffs_control_settings.buffs[str_buff_id] = nil
     end
     My_buffs_control_save_settings()
+    -- 새 클라: 바로 다시 그린다 / new client: redraw right away
+    if g.get_map_type() ~= "City" then
+        My_buffs_control_redraw_now()
+    end
 end
 
 function My_buffs_control_BUFF_ADD(frame, ctrl, str, buff_id)
@@ -28644,6 +28885,16 @@ function Separate_buff_custom_BUFF_SEPARATEDLIST_CTRLSET_CREATE(my_frame, my_msg
                 slot:AdjustFontSizeByWidth(30)
             end
         end
+        Separate_buff_custom_relayout(frame)
+    end
+end
+
+-- 2026-12-15 UI 패치: 새 클라의 CTRLSET_CREATE · CTRLSET_REMOVE 는 칸만 넣고 뺀다. 줄 맞춤 · 창 크기 · 보이기(칸 0 이면 숨김)는
+--   BUFF_SEPARATED_LIST_CHECKSIZE 가 한다(게임 메시지 경로는 끝에서 그것을 부른다). 우리가 넣고 뺀 칸도 바로 맞춘다(여러 번 불러도 같다)
+-- new client: slot layout / frame size / visibility moved to BUFF_SEPARATED_LIST_CHECKSIZE; re-run it after our own changes
+function Separate_buff_custom_relayout(frame)
+    if frame and type(_G["BUFF_SEPARATED_LIST_CHECKSIZE"]) == "function" then
+        BUFF_SEPARATED_LIST_CHECKSIZE(frame)
     end
 end
 
@@ -28658,6 +28909,7 @@ function Separate_buff_custom_BUFF_SEPARATEDLIST_CTRLSET_REMOVE(my_frame, my_msg
         if setting and setting.display == 1 then
             g.separate_buff_custom_temp_buffs[tostring(buff_id)] = false
             CTRLSET_REMOVE(frame, "buff", buff_id)
+            Separate_buff_custom_relayout(frame)
         end
     end
 end
@@ -30827,6 +31079,41 @@ function debuff_notice_on_init()
     if g.get_map_type() ~= "City" or g.debuff_notice.highlander then
         Debuff_notice_frame_init()
     end
+    -- 2026-12-15 UI 패치: 새 클라의 대상 버프창(targetbuff)은 ADD · UPDATE · REMOVE 에서 COMMON_BUFF_MSG 를 부르지 않는다
+    --   (refreshTargetEffects 가 통째로 다시 그린다. COMMON_BUFF_MSG 는 TARGET_SET · TARGET_CLEAR 의 "CLEAR" 에서만 온다)
+    --   → 새 클라에서는 대상 버프 메시지를 직접 받는다(읽기만 한다). 옛 클라는 COMMON_BUFF_MSG 로 충분하므로 걸지 않는다(두 번 처리 방지)
+    -- new client: COMMON_BUFF_MSG no longer carries target ADD/UPDATE/REMOVE, so listen to the target messages directly
+    if Debuff_notice_new_target_ui() then
+        g.addon:RegisterMsg("TARGET_BUFF_ADD", "Debuff_notice_on_target_msg")
+        g.addon:RegisterMsg("TARGET_BUFF_UPDATE", "Debuff_notice_on_target_msg")
+        g.addon:RegisterMsg("TARGET_BUFF_REMOVE", "Debuff_notice_on_target_msg")
+    end
+end
+
+-- 새 대상 버프창인가(417421~: 창을 끌어 옮기는 함수가 생겼다) / the redesigned target buff window
+function Debuff_notice_new_target_ui()
+    return type(_G["TARGETBUFF_ON_MOVE_START"]) == "function"
+end
+
+-- 대상 버프 메시지(argNum = 버프 번호, argStr = 버프 인덱스) → COMMON_BUFF_MSG 와 같은 처리
+-- target buff message -> the same handling as COMMON_BUFF_MSG
+function Debuff_notice_on_target_msg(frame, msg, arg_str, arg_num)
+    local kind = ({
+        TARGET_BUFF_ADD = "ADD",
+        TARGET_BUFF_UPDATE = "UPDATE",
+        TARGET_BUFF_REMOVE = "REMOVE"
+    })[msg]
+    if not kind or not g.debuff_notice or g.settings.debuff_notice.use == 0 then
+        return
+    end
+    if g.get_map_type() == "City" and not g.debuff_notice.highlander then
+        return
+    end
+    local handle = session.GetTargetHandle()
+    if not handle or handle == 0 then
+        return
+    end
+    Debuff_notice_handle(kind, arg_num, handle, tonumber(arg_str) or 0)
 end
 
 function Debuff_notice_COMMON_BUFF_MSG(my_frame, my_msg)
@@ -30837,6 +31124,10 @@ function Debuff_notice_COMMON_BUFF_MSG(my_frame, my_msg)
         return
     end
     local frame, msg, buff_id, handle, buff_ui, buff_index = g.get_event_args(my_msg)
+    Debuff_notice_handle(msg, buff_id, handle, buff_index)
+end
+
+function Debuff_notice_handle(msg, buff_id, handle, buff_index)
     local debuff_notice = ui.GetFrame(addon_name_lower .. "debuff_notice")
     if not debuff_notice then
         return
