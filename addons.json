@@ -22,14 +22,14 @@
     "tags": ["yomae", "cupole", "addons", "toggle cupole potion", "toggle", "potion", "요매", "yoma16", "큐폴"]
   },
   {
-    "tosversion" : "20261215",
+    "tosversion" : "20261216",
     "name": "New Nexus Addons",
     "file": "new_nexus_addons",
     "extension": "ipf",
-    "fileVersion": "v1.3.1",
-    "releaseTag": "new_nexus_addons_v-1.3.1",
+    "fileVersion": "v1.3.2",
+    "releaseTag": "new_nexus_addons_v-1.3.2",
     "unicode": "⛄",
-    "description": "norisan의 Nexus Addons 프레임워크 yomae 포크. <br>v1.3.1: MCC 다시 동작(전용 창), 아이커 각인 저장 상자, 인던 목록 대표 직업, 팀 창고 분류 언어, 무테키 버그 수정·설정창 개편, CCH 세트 5개·세트별 카드첩·설정창 이동. 요메뉴에서 확인된 수정을 옮김(nexus 자체는 인게임 미검증). <br>yomae fork of norisan's Nexus Addons framework. <br>v1.3.1: MCC works again (own window), icor engrave save panel, Indun List class, warehouse category language, Muteki fixes and new settings, CCH 5 sets, per-set card book, movable settings. Moved from yomae_menu where confirmed (untested in nexus itself). <br>norisan の Nexus Addons フレームワークの yomae フォーク。 <br>v1.3.1: MCC 再動作(専用画面)、イコル刻印保存パネル、インダンリスト代表職業、倉庫分類の言語、Muteki 修正・設定画面刷新、CCH 5セット・セット別カード帖・設定画面移動。yomae_menu で確認済みの修正を移植(nexus 自体は未確認)。",
+    "description": "norisan의 Nexus Addons 프레임워크 yomae 포크. <br>v1.3.2: 새 기능 Inventory Plus(기본 꺼짐) — 새 인벤에 옛 인벤 같은 분류 보기(제목 줄 버튼, 종류 탭 · 즐겨찾기 Alt+클릭 · 새 아이템 N), 슬롯 개조 · 아이템 개수 합침 · 아이커 옵션 검색. 요메뉴에서 확인된 기능을 옮김(nexus 자체는 인게임 미검증, 요메뉴와 같이 쓰지 말 것). <br>yomae fork of norisan's Nexus Addons framework. <br>v1.3.2: new feature Inventory Plus (off by default) - an old-style category view in the new inventory (title row button, type tabs, favorites by Alt+click, N for new items), slot decoration, item merge, icor option search. Moved from yomae_menu where confirmed (untested in nexus itself; do not use with yomae_menu). <br>norisan の Nexus Addons フレームワークの yomae フォーク。 <br>v1.3.2: 新機能 Inventory Plus(初期OFF) — 新インベントリに旧インベントリのような分類表示(タイトル行ボタン、種類タブ・お気に入り Alt+クリック・新アイテム N)、スロット改造・アイテム個数まとめ・イコルオプション検索。yomae_menu で確認済みの機能を移植(nexus 自体は未確認、yomae_menu と併用しないこと)。",
     "tags": ["yomae", "nexus", "ajinori", "new nexus", "요매"]
   },
   {
