@@ -68,12 +68,13 @@
 -- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
 -- 1.3.1 "Game UI update support, part 2 (moved from yomae_menu v1.1.5, confirmed there). Monster Card Changer runs again on the new client in its own window (10 presets, save / equip / remove, keep colours, team warehouse fetch/store) through a card-book engine that swaps all 12 slots with the client card preset TX; it never opens F1, and CCH's MCC linkage works again. Icor manager: [Icor save] opens a save panel inside the list window (same server request as the game, the game window is untouched). Indun List: representative class right-click again (own menu, ChangeRepresentationClass, recorded from UPDATE_REPRESENTATION_CLASS_ICON). Status Point Check: no F1 hook on the new client, open it with the config button. My buffs: no position or lock handle when the HUD editor owns the buff frame. Team warehouse category titles follow the client language. Muteki: the yomae_menu rework (bug fixes B1-B8, settings window rebuilt: current-buff strip to register in one click, one row per buff with expandable options, position mode, buff ids next to names, all-characters option for manual time / skill link; muteki.json kept, normalized on load). CCH: the yomae_menu improvements - five sets, per-set card book (save / equip on take-out / only picked slots / store cards on deposit, the old per-character value copied to each set), draggable settings window that remembers its spot and fits the screen height, Korean messages; the cupole preset link is not ported"
 -- 1.3.2 "Inventory Plus (new feature, moved from yomae_menu v1.1.5 where it was checked in game; default off): an old-style category view inside the new inventory - a [Category view] button on the inventory title row switches between the game bag view and type tabs (favorites first, then the old 11 tabs) with collapsible groups and categories, 12 slots per row, favorites by Alt + left click (equipment by item, everything else by kind, saved per account), red N badges on tabs with new items (clicking the open tab again jumps to the next new item), search filters the view (scrolls to the top, falls back to All when the tab has no match). Drag safety: dropping an item dragged out of the category view onto the inventory never reaches the game drop (which would send an unequip with the wrong index). Settings (gear): slot decoration (card art, skill gem icon, recipe target, assister monster, NoTrade icor), item merge (registered non-stackable consumables show the total on one slot; the other bag slots are faded, the category view shows one slot), icor option search (icor options, skill gem classes, OR words). Do not run together with yomae_menu"
+-- 1.3.3 "Inventory Plus (moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.2"
+local ver = "1.3.3"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -28014,6 +28015,74 @@ local function inv_plus_icon(icon, info, rec, want)
     return true
 end
 
+-- 새 아이템 NEW 띠(바탕 picture + 글자 richtext). 게임 가방 칸의 _INV_FIXED_DRAW_LABEL(inventory.lua:1463)과 같은 모양.
+-- 분류 보기 칸(invtree.new_label)과 아래 inv_plus_new_front 가 같이 쓴다
+-- v1.3.3(요메뉴 v1.1.7) 주인 "빨강색이 너무 잘 안보여서 쨍한 빨강으로" — 분류 보기의 NEW 는 이 애드온이 그린다 → 게임 색
+-- (INV_SLOT_BADGE_NEW_TONE FF510C10, inventory.xml:10) 대신 이 색. 게임 가방 칸의 NEW 는 게임 것이라 색을 바꾸지 않는다
+-- the NEW badge drawn by the category view uses a bright red; the game's own bag badge keeps the game colour
+local INV_PLUS_NEW_TONE = "FFFF2020"
+
+local function inv_plus_new_draw(inventory, slot, name, bg_name, x, y, tone, alpha)
+    local text = inventory:GetUserConfig("INV_SLOT_BADGE_NEW")
+    if text == nil or text == "" or text == "None" then
+        text = "NEW"
+    end
+    local bg = slot:CreateOrGetControl("picture", bg_name, x, y, 31, 15)
+    AUTO_CAST(bg)
+    bg:SetImage("fullwhite")
+    bg:SetEnableStretch(1)
+    bg:SetColorTone(tone)
+    bg:EnableHitTest(0)
+    local label = slot:CreateOrGetControl("richtext", name, x, y, 31, 15)
+    AUTO_CAST(label)
+    local tpl = inventory:GetChild("invSlotStateTemplate")
+    if tpl ~= nil then
+        label:CloneFrom(tpl)
+        label:SetOffset(x, y)
+        label:Resize(31, 15)
+        label:SetTextByKey("state", text)
+    else
+        label:SetText("{s12}{b}{#FFF3DE}" .. text)
+    end
+    label:EnableHitTest(0)
+    label:ShowWindow(1)
+    if alpha ~= nil and alpha > 0 then
+        bg:SetAlpha(alpha)
+        label:SetAlpha(alpha)
+    end
+end
+
+-- v1.3.3(요메뉴 v1.1.7): NEW 띠를 NoTrade 위로. 칸의 자식은 **만든 순서대로** 그려진다 — NoTrade(nx_trade)는 후처리가 NEW 뒤에
+-- 만들어 NEW 를 덮었다(주인 "not trade가 더 위에 보여서 new 가 잘 안보여"). NoTrade 를 만든 직후 NEW 띠를 지우고 같은 자리에 다시 만든다.
+-- {글자, 바탕, 게임 것} — 게임 칸 invSlotState 는 교체 · 해제 표시에도 쓰이므로 NEW 일 때만(게임이 NEW 일 때만
+-- INV_NEW_TOOLTIP_GUID 를 적는다, inventory.lua:1598). 게임 것은 게임 색, 분류 보기 것은 INV_PLUS_NEW_TONE
+-- children draw in creation order, so NoTrade covered NEW: redraw the NEW badge right after NoTrade is made
+local INV_PLUS_NEW_PAIRS = {{"invSlotState", "invSlotStateBg", true}, {"nx_new", "nx_new_bg", false}}
+
+local function inv_plus_new_front(slot)
+    local inventory = slot:GetTopParentFrame()
+    if inventory == nil then
+        return
+    end
+    for _, p in ipairs(INV_PLUS_NEW_PAIRS) do
+        local label = slot:GetChild(p[1])
+        if label ~= nil and label:IsVisible() == 1 and (not p[3] or slot:GetUserValue("INV_NEW_TOOLTIP_GUID") ~= "None") then
+            local x, y = label:GetX(), label:GetY()
+            local tone = INV_PLUS_NEW_TONE
+            if p[3] then
+                tone = inventory:GetUserConfig("INV_SLOT_BADGE_NEW_TONE")
+            end
+            DESTROY_CHILD_BYNAME(slot, p[1])
+            DESTROY_CHILD_BYNAME(slot, p[2])
+            inv_plus_new_draw(inventory, slot, p[1], p[2], x, y, tone, slot:GetUserIValue("INV_SLOT_ALPHA"))
+            if g.inv_new_front_logged ~= true then
+                g.inv_new_front_logged = true
+                Inventory_plus_perf(1, 0, "[inv new badge] NEW raised over NoTrade (%s, %s)", p[1], inventory:GetName())
+            end
+        end
+    end
+end
+
 local function inv_plus_deco(slot, icon, info, rec, want)
     local d = rec.deco
     if d == "card" then
@@ -28033,6 +28102,7 @@ local function inv_plus_deco(slot, icon, info, rec, want)
             AUTO_CAST(trade)
             trade:SetText("{ol}{s10}NoTrade")
             trade:EnableHitTest(0)
+            inv_plus_new_front(slot)
             return true
         elseif not want and trade ~= nil then
             DESTROY_CHILD_BYNAME(slot, "nx_trade")
@@ -28528,20 +28598,86 @@ function invtree.state()
         st.on = st.want and invtree.enabled()
         st.tab = type(saved.tab) == "string" and saved.tab or "All"
         st.fav = type(saved.fav) == "table" and saved.fav or {}
-        st.closed = type(saved.closed) == "table" and saved.closed or {}
+        -- 접힌 머리글: v1.3.3 부터 **캐릭터별**(요메뉴 v1.1.7, 주인 "+ - 접는 기능 … 캐릭터별로 기억"). 같은 파일의 closed_cid[캐릭터 ID].
+        --   옛 계정 공용 closed 는 읽기만 하고 처음 보는 캐릭터의 시작값으로 복사한다(그대로 저장해 둔다)
+        -- folded headers are per character from v1.3.3; the old account-wide value seeds a new character
+        st.closed_legacy = type(saved.closed) == "table" and saved.closed or {}
+        st.closed_cid = type(saved.closed_cid) == "table" and saved.closed_cid or {}
+        st.closed = {}
+        st.closed_for = nil
         st.sig = {}
         st.heads = {}
     end
+    invtree.bind_closed(st)
     return st
 end
 
+-- 지금 캐릭터의 접힘 표를 st.closed 로 잡는다(캐릭터를 바꿔도 g 는 남으므로 부를 때마다 본다)
+-- point st.closed at this character's table (g survives a character switch, so check on every call)
+function invtree.bind_closed(st)
+    local cid = g.cid
+    if cid == nil then
+        local ok, v = pcall(function()
+            return session.GetMySession():GetCID()
+        end)
+        cid = ok and v or nil
+    end
+    if cid == nil then
+        return
+    end
+    cid = tostring(cid)
+    if st.closed_for == cid then
+        return
+    end
+    local src = "saved"
+    local t = st.closed_cid[cid]
+    if type(t) ~= "table" then
+        t = {}
+        for k, v in pairs(st.closed_legacy) do
+            t[k] = v
+        end
+        st.closed_cid[cid] = t
+        src = "legacy"
+    end
+    st.closed = t
+    st.closed_for = cid
+    st.closed_written = invtree.closed_sig(t)
+    local n = 0
+    for _ in pairs(t) do
+        n = n + 1
+    end
+    invtree.log("[inv fold] cid %s: %d closed (%s) %s", cid, n, src, st.path)
+end
+
+function invtree.closed_sig(t)
+    local keys = {}
+    for k in pairs(t) do
+        keys[#keys + 1] = tostring(k)
+    end
+    table.sort(keys)
+    return table.concat(keys, "|")
+end
+
 function invtree.save(st)
+    if st.closed_for ~= nil then
+        st.closed_written = invtree.closed_sig(st.closed)
+    end
     g.save_json(st.path, {
         on = st.want and 1 or 0,
         tab = st.tab,
         fav = st.fav,
-        closed = st.closed
+        closed = st.closed_legacy,
+        closed_cid = st.closed_cid
     })
+end
+
+-- 접기 · 펼치기 저장: 이 캐릭터의 접힘이 마지막으로 쓴 것과 같으면 쓰지 않는다
+-- fold save: skip when this character's folded set is what was last written
+function invtree.save_fold(st)
+    if st.closed_for ~= nil and invtree.closed_sig(st.closed) == st.closed_written then
+        return
+    end
+    invtree.save(st)
 end
 
 -- 기능(inventory_plus)과 그 안의 "분류 보기" 설정이 켜져 있나 / the feature and its tree option are on
@@ -28925,7 +29061,8 @@ function invtree.collect(inventory, st)
                         fav = true,
                         ord = row.ClassID,
                         name = rec.name or "",
-                        idx = inv_item.invIndex
+                        idx = inv_item.invIndex,
+                        new = (inv_item.isNew == true)
                     }
                 end
                 if show then
@@ -28950,7 +29087,8 @@ function invtree.collect(inventory, st)
                         fav = is_fav,
                         ord = row.ClassID,
                         name = rec.name or "",
-                        idx = inv_item.invIndex
+                        idx = inv_item.invIndex,
+                        new = (inv_item.isNew == true)
                     }
                     total = total + 1
                 end
@@ -28980,16 +29118,30 @@ function invtree.collect(inventory, st)
         return a.row.ClassID < b.row.ClassID
     end)
     for _, set in ipairs(order) do
-        -- 분류 안: 표의 줄 순서(주 무기 안에서 검 · 창 …) → 이름 → 가방 칸 번호
+        -- 분류 안: v1.3.3(요메뉴 v1.1.7) 주인 "나중에 들어온 것들이 중간에 자리 위치하는게 아니라 제일 마지막에" → **들어온 순서**.
+        --   ① 새 아이템 깃발(isNew, 게임이 이번 접속에 들어온 아이템에 켠다)이 있는 것을 맨 뒤 ② 그 안팎은 아이템 guid 오름차순 —
+        --   guid 는 서버가 아이템을 만들 때 매기는 번호라 새로 얻은 것이 크다(게임 제작 창도 guid 순서로 늘어놓는다, itemCraft.lua:564).
+        --   한계: 창고 · 팀 창고 · 우편에서 꺼낸 것은 옛 guid 라, 깃발이 꺼지면(가방 보기 칸에 마우스 · 재접속) 그 guid 자리로 간다.
+        --   묶음에 더해진 개수는 자리를 바꾸지 않는다. guid 는 숫자 문자열이라 길이 → 글자 순으로 비교한다
+        --   (예전: 표의 줄 순서 → 이름 → 가방 칸 번호. 새 가방은 칸 번호가 빈 칸 자리라 새 아이템이 중간에 끼었다)
+        -- within a category: new-flagged items last, otherwise by item guid (newer items have larger guids)
         table.sort(set.items, function(a, b)
-            if a.ord ~= b.ord then
-                return a.ord < b.ord
+            if a.new ~= b.new then
+                return b.new
             end
-            if a.name ~= b.name then
-                return a.name < b.name
+            local ga, gb = tostring(a.guid), tostring(b.guid)
+            if #ga ~= #gb then
+                return #ga < #gb
+            end
+            if ga ~= gb then
+                return ga < gb
             end
             return a.idx < b.idx
         end)
+    end
+    if g.inv_new_order_logged ~= true then
+        g.inv_new_order_logged = true
+        invtree.log("[inv new order] tab %s: groups sorted new-last then guid (%d new)", tostring(tab_key), n_new)
     end
     -- 개수 합침(Inventory_plus_merge_set): 등록한 종류는 묶음마다 맨 앞 한 칸만 남긴다(나머지는 칸을 만들지 않는다 — 빈칸도 안 남는다).
     -- 남긴 칸은 진짜 아이템 하나라 우클릭 · 끌기가 그 아이템에 그대로 된다. 다 쓰면 다음 것이 맨 앞이 된다.
@@ -29070,39 +29222,13 @@ function invtree.fill_slot(inventory, slot, it)
     end
 end
 
--- 새 아이템 칸의 NEW 띠 — 게임 가방 칸과 같은 모양(_INV_FIXED_SET_SLOT_BADGE: 2,2 · 31x15 · fullwhite 바탕에 INV_SLOT_BADGE_NEW_TONE,
+-- 새 아이템 칸의 NEW 띠 — 게임 가방 칸과 같은 모양(_INV_FIXED_SET_SLOT_BADGE: 2,2 · 31x15 · fullwhite 바탕(색만 INV_PLUS_NEW_TONE),
 -- 글자는 invSlotStateTemplate 복사). 즐겨찾기 별(1,1)과 겹치지 않게 별이 있으면 한 줄 아래. 지우기는 clear_slot 의 RemoveAllChild
 -- (칸 기억에 isNew 가 들어 있어 깃발이 꺼지면 다음 갱신에 칸을 다시 채운다)
 function invtree.new_label(inventory, slot, fav)
     slot:SetHeaderImage("None") -- 게임 비고정 칸 분기가 붙인 옛 'n' 머리 그림(inventory.lua:4713) 대신
-    local x, y = 2, fav and 18 or 2
-    local text = inventory:GetUserConfig("INV_SLOT_BADGE_NEW")
-    if text == nil or text == "" or text == "None" then
-        text = "NEW"
-    end
-    local tone = inventory:GetUserConfig("INV_SLOT_BADGE_NEW_TONE")
-    if tone == nil or tone == "" or tone == "None" then
-        tone = "FF510C10"
-    end
-    local bg = slot:CreateOrGetControl("picture", "nx_new_bg", x, y, 31, 15)
-    AUTO_CAST(bg)
-    bg:SetImage("fullwhite")
-    bg:SetEnableStretch(1)
-    bg:SetColorTone(tone)
-    bg:EnableHitTest(0)
-    local label = slot:CreateOrGetControl("richtext", "nx_new", x, y, 31, 15)
-    AUTO_CAST(label)
-    local tpl = inventory:GetChild("invSlotStateTemplate")
-    if tpl ~= nil then
-        label:CloneFrom(tpl)
-        label:SetOffset(x, y)
-        label:Resize(31, 15)
-        label:SetTextByKey("state", text)
-    else
-        label:SetText("{s12}{b}{#FFF3DE}" .. text)
-    end
-    label:EnableHitTest(0)
-    label:ShowWindow(1)
+    -- 바탕색은 v1.3.3 부터 게임 색(FF510C10)이 아니라 쨍한 빨강(INV_PLUS_NEW_TONE) / bright red from v1.3.3
+    inv_plus_new_draw(inventory, slot, "nx_new", "nx_new_bg", 2, fav and 18 or 2, INV_PLUS_NEW_TONE, nil)
 end
 
 -- 세로 탭 오른쪽 위의 N 배지(빨간 원 + 노란 N). 원 = 게임 가방 탭 배지와 같은 그림(inventory.xml INV_TAB_NEW_DOT = epi_guide_red_dot),
@@ -29220,7 +29346,7 @@ function invtree.jump_pick(st, order)
         end
     end
     if changed then
-        invtree.save(st)
+        invtree.save_fold(st)
     end
     pick.n = #list
     return pick
@@ -29863,7 +29989,7 @@ function Inventory_plus_invtree_HEAD(frame, ctrl, key, num)
     else
         st.closed[key] = 1
     end
-    invtree.save(st)
+    invtree.save_fold(st)
     Inventory_plus_invtree_notify("fold", false, nil)
 end
 
@@ -29993,12 +30119,91 @@ end
 
 -- 메시지 · 이벤트 스크립트로 불리는 이름 — g.guard_global 로 한 번씩 감싼다(에러는 debug_log.txt 에 `ERROR <이름>`)
 -- names called by messages / event scripts; each wrapped once by the error guard
+-- ============================================================
+-- 마켓을 인벤 앞으로 (v1.3.3, 요메뉴 v1.1.7 에서 옮김) — 주인: "마켓 창 열면 … 인벤토리가 더 상단에 보이거든?"
+--   게임 원본 동작이다: ON_OPEN_MARKET · MARKET_SELLMODE(addon.ipf/market/market.lua:47~59 · 2078~2085)가
+--   마켓을 연 **다음에** ui.OpenFrame("inventory") 를 부르고, 새 클라(417421)부터 두 창 모두 raisebyclick="true"
+--   (market.xml:9 · inventory.xml:8)라 나중에 열린 인벤이 앞에 온다.
+--   ■ 고침: 두 함수 뒤(원본 먼저)와 0.3초 · 1.2초 뒤(인벤 후처리 0.1초 · 분류 보기 그리기가 끝난 뒤)에 보이는 마켓 창을
+--     ui.SetTopMostFrame 으로 앞에 올린다(클라 lib_click_layer.lua:50 와 같은 함수). 마켓 레이어가 인벤보다 낮거나 같으면
+--     그동안만 인벤+1 로 올리고, 다음에 열 때 원래 값으로 되돌린 뒤 다시 잰다. 인벤은 닫지도 레이어를 바꾸지도 않는다(끌어 등록 유지)
+--   ■ nexus: Inventory Plus 가 켜져 있을 때만(목록이 50개로 꽉 차 따로 항목을 못 만든다). 훅은 남으므로 첫 줄에서 본다
+--   ■ 로그: 1.2초 단계에 debug_log.txt 로 [inv plus] [market front] 한 줄(세션 5줄 상한)
+-- the game opens the inventory right after the market (both raisebyclick in the new client), so the
+-- inventory lands in front; bring the visible market frame back to the front after open and after our redraws
+local INV_PLUS_MARKET_FRAMES = {"market", "market_sell", "market_cabinet"}
+
+local function inv_plus_market_front_do(reason)
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or inventory:IsVisible() ~= 1 then
+        return
+    end
+    local mf = nil
+    for _, name in ipairs(INV_PLUS_MARKET_FRAMES) do
+        local f = ui.GetFrame(name)
+        if f ~= nil and f:IsVisible() == 1 then
+            mf = f
+            break
+        end
+    end
+    if mf == nil then
+        return
+    end
+    local name = mf:GetName()
+    g.market_front_base = g.market_front_base or {}
+    local base = g.market_front_base[name]
+    if base ~= nil and mf:GetLayerLevel() ~= base then
+        mf:SetLayerLevel(base) -- 지난번에 올려 둔 것을 되돌리고 다시 잰다 / undo the last raise, then measure again
+    end
+    local inv_layer = inventory:GetLayerLevel()
+    local m_layer = mf:GetLayerLevel()
+    local raised = 0
+    if m_layer <= inv_layer then
+        if base == nil then
+            g.market_front_base[name] = m_layer
+        end
+        mf:SetLayerLevel(inv_layer + 1)
+        raised = 1
+    end
+    if type(ui.SetTopMostFrame) == "function" then
+        ui.SetTopMostFrame(mf)
+    end
+    if reason == "late" then
+        Inventory_plus_perf(1, 0, "[market front] %s layer %d -> %d, inventory %d, raised %d", name, m_layer,
+            mf:GetLayerLevel(), inv_layer, raised)
+    end
+end
+
+-- 재진입 차단 + pcall / re-entry guard and pcall
+function Inventory_plus_market_front(reason)
+    if g.market_front_busy or not Inventory_plus_on() then
+        return
+    end
+    g.market_front_busy = true
+    local ok, err = pcall(inv_plus_market_front_do, reason)
+    g.market_front_busy = nil
+    if not ok then
+        Inventory_plus_perf(1, 0, "[market front] FAILED %s", tostring(err))
+    end
+end
+
+-- ON_OPEN_MARKET · MARKET_SELLMODE 뒤(원본 먼저, g.setup_hook_and_event 의 true) / after the original
+function Inventory_plus_market_front_open(my_frame, my_msg)
+    g.get_event_args(my_msg)
+    if not Inventory_plus_on() then
+        return
+    end
+    Inventory_plus_market_front("open")
+    ReserveScript("Inventory_plus_market_front('mid')", 0.3)
+    ReserveScript("Inventory_plus_market_front('late')", 1.2)
+end
+
 local inv_plus_guarded = {"Inventory_plus_inv_post_msg", "Inventory_plus_inv_post_tick", "Inventory_plus_invtree_MSG",
                           "Inventory_plus_invtree_tick", "Inventory_plus_invtree_unblink",
                           "Inventory_plus_invtree_WHEEL", "Inventory_plus_invtree_TOGGLE", "Inventory_plus_invtree_TAB",
                           "Inventory_plus_invtree_HEAD", "Inventory_plus_invtree_LBTN",
                           "Inventory_plus_invtree_ON_DROP", "Inventory_plus_settings_check",
-                          "Inventory_plus_merge_drop", "Inventory_plus_merge_remove"}
+                          "Inventory_plus_merge_drop", "Inventory_plus_merge_remove", "Inventory_plus_market_front"}
 
 function inventory_plus_on_init()
     Inventory_plus_load_settings()
@@ -30036,6 +30241,9 @@ function inventory_plus_on_init()
     g.setup_hook(Inventory_plus_INVENTORY_ON_DROP, "INVENTORY_ON_DROP")
     g.setup_hook(Inventory_plus_SET_SLOT_APPLY_FUNC, "SET_SLOT_APPLY_FUNC")
     g.setup_hook_and_event(g.addon, "INVENTORY_OPEN", "Inventory_plus_INVENTORY_OPEN", true)
+    -- 마켓을 인벤 앞으로(v1.3.3): 마켓을 연 뒤 게임이 인벤을 열어 인벤이 앞에 오는 것을 되돌린다
+    g.setup_hook_and_event(g.addon, "ON_OPEN_MARKET", "Inventory_plus_market_front_open", true)
+    g.setup_hook_and_event(g.addon, "MARKET_SELLMODE", "Inventory_plus_market_front_open", true)
     -- 메시지 등록은 입장마다 한 번(g.REGISTER 는 입장마다 비워진다 — 목록에서 껐다 켜도 두 번 등록하지 않는다)
     if not g.REGISTER["inventory_plus_msg"] then
         g.REGISTER["inventory_plus_msg"] = true
