@@ -67,12 +67,13 @@
 -- 1.2.9 "Bug fixes. Framework: a relay-only hook whose handler is not registered this entry (feature turned off, or its init stopped early) now runs the game's original function instead of swallowing the call - this could leave market cabinet collect and channel move doing nothing until the game was restarted; a relayed call nobody picks up within 0.1s also falls back to the original. IP: raid A/S buttons and the Indun List Viewer entry go through the entry stepper (press auto-match only once the window is really open) instead of a fixed 0.3s delay; H entry for dungeons the client now opens server-side (e.g. the earring raid) uses the same request as the game, so auto-match works; the JSR row shows today's boss icon and a tooltip (the panel now asks the server); the 560 Singularity ticket tooltips list the real order (untradable before buying). AWH: a stack in a locked team-warehouse slot is no longer chosen as the deposit slot. Sub Map: changing a setting no longer resets the position, a saved spot with one zero axis is kept, dragging in minimap mode no longer overwrites the normal spot. Sub Slotset: equipment with per-item options (earrings, icor) shows the registered item's own tooltip"
 -- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
 -- 1.3.1 "Game UI update support, part 2 (moved from yomae_menu v1.1.5, confirmed there). Monster Card Changer runs again on the new client in its own window (10 presets, save / equip / remove, keep colours, team warehouse fetch/store) through a card-book engine that swaps all 12 slots with the client card preset TX; it never opens F1, and CCH's MCC linkage works again. Icor manager: [Icor save] opens a save panel inside the list window (same server request as the game, the game window is untouched). Indun List: representative class right-click again (own menu, ChangeRepresentationClass, recorded from UPDATE_REPRESENTATION_CLASS_ICON). Status Point Check: no F1 hook on the new client, open it with the config button. My buffs: no position or lock handle when the HUD editor owns the buff frame. Team warehouse category titles follow the client language. Muteki: the yomae_menu rework (bug fixes B1-B8, settings window rebuilt: current-buff strip to register in one click, one row per buff with expandable options, position mode, buff ids next to names, all-characters option for manual time / skill link; muteki.json kept, normalized on load). CCH: the yomae_menu improvements - five sets, per-set card book (save / equip on take-out / only picked slots / store cards on deposit, the old per-character value copied to each set), draggable settings window that remembers its spot and fits the screen height, Korean messages; the cupole preset link is not ported"
+-- 1.3.2 "Inventory Plus (new feature, moved from yomae_menu v1.1.5 where it was checked in game; default off): an old-style category view inside the new inventory - a [Category view] button on the inventory title row switches between the game bag view and type tabs (favorites first, then the old 11 tabs) with collapsible groups and categories, 12 slots per row, favorites by Alt + left click (equipment by item, everything else by kind, saved per account), red N badges on tabs with new items (clicking the open tab again jumps to the next new item), search filters the view (scrolls to the top, falls back to All when the tab has no match). Drag safety: dropping an item dragged out of the category view onto the inventory never reaches the game drop (which would send an unequip with the wrong index). Settings (gear): slot decoration (card art, skill gem icon, recipe target, assister monster, NoTrade icor), item merge (registered non-stackable consumables show the total on one slot; the other bag slots are faded, the category view shows one slot), icor option search (icor options, skill gem classes, OR words). Do not run together with yomae_menu"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.1"
+local ver = "1.3.2"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -556,7 +557,7 @@ local nexus_inv_btn_slot = {
 }
 -- 제목 줄에 놓는 순서(왼쪽부터) / left-to-right order on the title row
 local nexus_inv_btn_order = {"mcc", "cch_setting", "cch_in_btn", "cch_out_btn", "job_change_helper_toggle", "icor_pic",
-                             "btn_pic", "no_check_btn"}
+                             "btn_pic", "no_check_btn", "nx_tree_toggle"}
 function g.inv_btn_xy(name, old_x, old_y)
     if g.inv_is_fixed() and nexus_inv_btn_slot[name] then
         g.inv_title_layout_later()
@@ -1372,6 +1373,15 @@ g._nexus_addons = {{
         old_init_func = "INSTANTCC_ON_INIT"
     }
 }, {
+    key = "inventory_plus",
+    data = {
+        use = 0,
+        name = "Inventory Plus",
+        frame_use = true,
+        config_func = "Inventory_plus_settings_frame",
+        old_init_func = ""
+    }
+}, {
     key = "job_change_helper",
     data = {
         use = 0,
@@ -1644,6 +1654,11 @@ g._nexus_addons_trans = {
         ja = "{ol}ebisukeさん作成{nl}キャラクターチェンジを簡易にします",
         etc = "{ol}Created by ebisuke{nl}Simplifies character switching",
         kr = "{ol}ebisuke님 제작{nl}캐릭터 변경을 간소화"
+    },
+    ["inventory_plus"] = {
+        ja = "{ol}新しいインベントリに旧インベントリのような分類表示を追加します(タイトル行のボタンで切替){nl}種類タブ + 分類 · お気に入り(Alt + 左クリック) · 新しいアイテムのNバッジ{nl}歯車: スロット改造 · アイテム個数まとめ · イコルオプション検索",
+        etc = "{ol}Adds an old-style category view to the new inventory (button on the title row){nl}Type tabs and categories, favorites (Alt + left click), N badges for new items{nl}Gear: slot decoration, item merge, icor option search",
+        kr = "{ol}새 인벤에 옛 인벤 같은 분류 보기를 더합니다(제목 줄 버튼으로 전환){nl}종류 탭 + 분류 · 즐겨찾기(Alt + 좌클릭) · 새 아이템 N 배지{nl}톱니: 슬롯 개조 · 아이템 개수 합침 · 아이커 옵션 검색"
     },
     ["job_change_helper"] = {
         ja = "{ol}装備解除など、転職を簡易にします",
@@ -2161,7 +2176,7 @@ function _nexus_addons_list_close(frame)
                             "sub_map_setting_frame", "separate_buff_custom_buff_list", "save_quest_setting",
                             "sub_slotset_setting", "Battle_ritual_setting", "Battle_ritual_skill_list",
                             "Battle_ritual_buff_list", "get_event_msg_setting", "archeology_helper_setting",
-                            "challenge_helper_settings"}
+                            "challenge_helper_settings", "inventory_plus_settings", "inventory_plus_merge"}
     for _, suffix in ipairs(frame_to_close) do
         local frame_name = addon_name_lower .. suffix
         local frame_to_close = ui.GetFrame(frame_name)
@@ -27631,6 +27646,2726 @@ function Muteki_setting_frame_close(parent, ctrl)
     ui.DestroyFrame(addon_name_lower .. "muteki_skill_list")
 end
 -- muteki ここまで
+
+-- inventory_plus ここから
+-- ============================================================
+-- Inventory Plus (v1.3.2, 2026-12-15) — yomae_menu v1.1.5 의 인벤 "분류 보기" + 인벤 후처리 3종을 nexus 기능 하나로 옮긴 것
+--   근거: yomae_menu 작업본 yomae_menu_mini.lua(md5 363ddcdb…, 빌드 72f216f8 의 mini) — invtree · mini_addons_inv_post · 젬 검색 도우미,
+--         yomae_menu_mine.lua 의 IM_(개수 합침 등록 창). 요메뉴 문서 changelog-2026-12-15-v1.1.5.md §M · §T-1~T-15 · §X
+--   요메뉴에서 주인이 인게임 확인한 것: 분류 보기 · 후처리(§T-8~T-15 피드백 반영판). §X 검색 수정은 요메뉴에서도 확인 전
+--   ■ 기능 목록(Ctrl + `)의 "Inventory Plus" 를 켜면(기본 꺼짐) 아래가 돈다. 톱니 버튼 = 설정창(Inventory_plus_settings_frame)
+--     ① 분류 보기(tree, 켜면 기본 1): 인벤 제목 줄에 [분류 보기 ⇄ 가방 보기] 버튼. 누르기 전까지는 게임 가방 보기 그대로
+--     ② 인벤 슬롯 개조(slot_mod, 기본 0) ③ 아이템 개수 합침(merge, 기본 1 — 등록한 아이템이 없으면 아무 일도 안 한다)
+--     ④ 아이커 옵션 검색(icor_search, 기본 1 — 게임 검색이 놓친 칸을 더 밝히기만 한다)
+--   ■ 저장: ../addons/_nexus_addons/<AID>/inventory_plus.json (설정 + 개수 합침 등록 목록),
+--           ../addons/_nexus_addons/<AID>/inventory_plus_tree.json (보기 · 탭 · 즐겨찾기 · 접힌 머리글 — 계정 단위)
+--   ■ 요메뉴 core · mini 에 기대던 것 → nexus 것: mini_t → Indun_panel_entry_t, g.perf_log → Inventory_plus_perf(debug_log.txt,
+--     같은 문구 세션 5줄 · 전체 80줄 상한 — nexus 는 사용자 파일에 매번 쓰지 않는다), mini_init_hook → g.setup_hook(에러 가드 포함),
+--     core 기록 가드(YM_GUARD_LOG_PREFIX) → g.guard_global(이벤트 스크립트 이름마다 한 번, 감싼 값을 g.GUARDED 와 비교해 두 번 감싸지 않는다),
+--     IM_merge_set → Inventory_plus_merge_set, nexus g 찾기(ADDONS.yomae._NEXUS_ADDONS) → 이 파일의 g
+--   🔴 훅은 한 번 걸면 게임을 끌 때까지 남는다 → 훅 함수마다 첫 줄에서 Inventory_plus_on() 을 보고, 꺼져 있으면 원본만 부른다.
+--      기능을 끄면 분류 보기를 닫고 꾸민 칸 · 합침 흐림을 되돌린다(Inventory_plus_turn_off)
+--   🔴 요메뉴(yomae_menu)와 같이 켜면 분류 보기가 두 개 생긴다 → 요메뉴의 분류 보기 함수가 있으면 이 기능은 시작하지 않는다
+-- the yomae_menu inventory category view and slot post-processing, as one nexus feature (default off)
+-- ============================================================
+
+function Inventory_plus_settings_path()
+    return string.format("../addons/%s/%s/inventory_plus.json", addon_name_lower, g.active_id)
+end
+
+function Inventory_plus_tree_path()
+    return string.format("../addons/%s/%s/inventory_plus_tree.json", addon_name_lower, g.active_id)
+end
+
+-- 설정 읽기. 없는 값은 기본값(위 머리말) / load with defaults
+function Inventory_plus_load_settings()
+    local s = g.load_json(Inventory_plus_settings_path())
+    if type(s) ~= "table" then
+        s = {}
+    end
+    local defaults = {
+        tree = 1,
+        slot_mod = 0,
+        merge = 1,
+        icor_search = 1
+    }
+    for k, v in pairs(defaults) do
+        if s[k] ~= 0 and s[k] ~= 1 then
+            s[k] = v
+        end
+    end
+    if type(s.merge_items) ~= "table" then
+        s.merge_items = {}
+    end
+    g.inv_plus_settings = s
+    g.inv_plus_merge_map = nil
+end
+
+function Inventory_plus_save_settings()
+    if type(g.inv_plus_settings) == "table" then
+        g.save_json(Inventory_plus_settings_path(), g.inv_plus_settings)
+    end
+    g.inv_plus_merge_map = nil
+end
+
+-- 기능이 켜져 있나(목록의 ON/OFF) / the feature switch
+function Inventory_plus_on()
+    return g.settings ~= nil and g.settings.inventory_plus ~= nil and g.settings.inventory_plus.use == 1 and
+               type(g.inv_plus_settings) == "table" and g.inv_plus_started == true
+end
+
+-- 기능이 켜져 있고 그 안의 설정 하나가 1 인가 / feature on and one option on
+function Inventory_plus_opt(key)
+    return Inventory_plus_on() and g.inv_plus_settings[key] == 1
+end
+
+-- 개수 합침: 켜져 있고 등록한 것이 있으면 {clsid = true}, 아니면 nil (요메뉴 mine IM_merge_set 과 같다)
+-- the registered kinds as a set, or nil when off / empty
+function Inventory_plus_merge_set()
+    if not Inventory_plus_opt("merge") then
+        return nil
+    end
+    if g.inv_plus_merge_map == nil then
+        local map, n = {}, 0
+        for _, id in ipairs(g.inv_plus_settings.merge_items) do
+            local num = tonumber(id)
+            if num ~= nil then
+                map[num] = true
+                n = n + 1
+            end
+        end
+        g.inv_plus_merge_map = (n > 0) and map or false
+    end
+    return g.inv_plus_merge_map or nil
+end
+
+-- 등록할 수 있는 종류인가: 겹치지 않는(MaxStack 1) 사용 아이템만. 카드 · 젬 · 장비처럼 아이템마다 내용이 다른 것은 받지 않는다
+-- only non-stackable usable items may be registered
+function Inventory_plus_merge_can_register(clsid)
+    local cls = GetClassByType("Item", clsid)
+    if cls == nil then
+        return false
+    end
+    return TryGetProp(cls, "ItemType", "None") == "Consume" and tonumber(TryGetProp(cls, "MaxStack", 0)) == 1
+end
+
+-- 느린 작업 · 에러를 debug_log.txt 에 남긴다(요메뉴 g.perf_log 의 nexus 판). 같은 문구는 세션에 5줄, 전체 80줄까지
+-- slow work / errors to debug_log.txt, capped per message and per session
+function Inventory_plus_perf(ms, min_ms, fmt, ...)
+    if ms < min_ms then
+        return
+    end
+    g.inv_plus_log_n = g.inv_plus_log_n or {}
+    local n = (g.inv_plus_log_n[fmt] or 0) + 1
+    g.inv_plus_log_n[fmt] = n
+    g.inv_plus_log_total = (g.inv_plus_log_total or 0) + 1
+    if n > 5 or g.inv_plus_log_total > 80 then
+        return
+    end
+    local ok, line = pcall(string.format, fmt, ...)
+    g.log_to_file(string.format("[inv plus] %dms %s", ms, ok and line or tostring(fmt)))
+end
+
+-- 스킬젬의 스킬 이름("Swordman_Thrust") → 그 스킬을 가진 클래스의 표시 이름(소문자, "소드맨"). 없으면 "".
+-- 연결(ies 실측 2026-11-23): item_gem.ies 의 SkillName → skill.ies 의 Job("Swordman") → job.ies 의 JobName.
+-- ⚠️ job.ies 에 JobName 이 빈 행이 있다(센츄리온) → EngName 으로도 찾는다. 직업 표는 처음 한 번만 훑고,
+--    스킬마다 결과를 기억한다(검색할 때 젬 칸마다 불린다)
+-- skill gem -> name of the class that owns the skill; the job table is scanned once and results are cached
+function Inventory_plus_gem_job_name(skill_name)
+    g.gem_job_cache = g.gem_job_cache or {}
+    local cached = g.gem_job_cache[skill_name]
+    if cached ~= nil then
+        return cached
+    end
+    if g.gem_job_names == nil then
+        local names = {}
+        -- 계열: 직업의 CtrlType(Warrior/Wizard/Archer/Cleric/Scout)이 같으면 같은 계열이다. 계열의 이름은
+        -- 그 계열 기본 클래스(ClassName 이 Char<N>_1)의 이름으로 부른다("소드맨 계열")
+        -- the tree of a job = its CtrlType; a tree is called by the name of its base class (Char<N>_1)
+        local ctrl_of, base_of = {}, {}
+        local list, cnt = GetClassList("Job")
+        for i = 0, (cnt or 0) - 1 do
+            local job_cls = GetClassByIndexFromList(list, i)
+            if job_cls ~= nil then
+                local shown = string.lower(dictionary.ReplaceDicIDInCompStr(job_cls.Name))
+                local ctrl = TryGetProp(job_cls, "CtrlType", "None")
+                local eng = TryGetProp(job_cls, "EngName", "None")
+                if eng ~= nil and eng ~= "" and eng ~= "None" and names[eng] == nil then
+                    names[eng] = shown
+                    ctrl_of[eng] = ctrl
+                end
+                -- JobName 이 스킬의 Job 값과 같은 체계다 → EngName 으로 먼저 채운 것을 덮어쓴다
+                -- (소드맨은 EngName 이 "Warrior", JobName 이 "Swordman")
+                local key = TryGetProp(job_cls, "JobName", "None")
+                if key ~= nil and key ~= "" and key ~= "None" then
+                    names[key] = shown
+                    ctrl_of[key] = ctrl
+                end
+                if string.find(TryGetProp(job_cls, "ClassName", ""), "^Char%d+_1$") ~= nil then
+                    local base = shown
+                    if key ~= nil and key ~= "" and key ~= "None" then
+                        base = base .. " " .. string.lower(key)
+                        if key == "Wizard" then
+                            base = base .. " 위자드"
+                        end
+                    end
+                    base_of[ctrl] = base
+                end
+            end
+        end
+        g.gem_job_names = names
+        g.gem_job_ctrl = ctrl_of -- 직업 키 → 계열(CtrlType). Inventory_plus_gem_job_key 가 쓴다
+        g.gem_job_trees = {}
+        for key, ctrl in pairs(ctrl_of) do
+            g.gem_job_trees[key] = base_of[ctrl] or ""
+        end
+    end
+    local result = ""
+    local skill_cls = GetClass("Skill", skill_name)
+    if skill_cls ~= nil then
+        local job_key = TryGetProp(skill_cls, "Job", "None")
+        result = g.gem_job_names[job_key] or ""
+        if result ~= "" then
+            -- 영문 키(swordman, highlander …)로도 찾게 뒤에 붙인다. 게임 표기는 "위저드" 인데 사용자는 "위자드" 라고
+            -- 쓴다(2026-11-23) → 그 별칭도 붙인다
+            -- also searchable by the english key; the game spells the wizard 위저드, the user types 위자드
+            result = result .. " " .. string.lower(job_key)
+            if job_key == "Wizard" then
+                result = result .. " 위자드"
+            end
+        end
+        g.gem_tree_cache = g.gem_tree_cache or {}
+        g.gem_tree_cache[skill_name] = g.gem_job_trees[job_key] or ""
+    end
+    g.gem_job_cache[skill_name] = result
+    return result
+end
+
+local INV_PLUS_GEM_TREE_SUFFIX = {"계열", "전체", "系", "全体", "tree", "all"}
+
+function Inventory_plus_gem_match(skill_name, keywords)
+    if skill_name == nil or skill_name == "" or skill_name == "None" then
+        return false
+    end
+    local job_name = Inventory_plus_gem_job_name(skill_name)
+    local tree = (g.gem_tree_cache and g.gem_tree_cache[skill_name]) or ""
+    for _, kw in ipairs(keywords) do
+        if kw == "스킬젬" or kw == "skillgem" or kw == "スキルジェム" then
+            return true
+        end
+        -- 계열 접미사: 한국어 계열/전체 · 일본어 系/全体 · 영어 tree/all (사용자 질문 2026-11-23: "일본어나 영어로는
+        -- 어떻게 검색해야 해"). 앞부분이 그 계열 기본 클래스 이름(클라 언어의 표시 이름 또는 영문 키)에 들어 있으면 맞다.
+        -- 예: ソードマン系 · swordmantree · swordmanall
+        -- tree suffixes in three languages; the part before it must match the tree's base class name
+        local hit = false
+        if tree ~= "" then
+            for _, suffix in ipairs(INV_PLUS_GEM_TREE_SUFFIX) do
+                local base = string.match(kw, "^(.+)" .. suffix .. "$")
+                if base ~= nil and string.find(tree, base, 1, true) ~= nil then
+                    hit = true
+                    break
+                end
+            end
+        end
+        if hit then
+            return true
+        end
+        if job_name ~= "" and string.find(job_name, kw, 1, true) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- ============================================================
+-- 새 인벤(고정 칸 가방, rev 417421~) 후처리 — v1.1.5 묶음 5 (2026-12-15)
+--   옛 방식: 게임의 INVENTORY_TOTAL_LIST_GET(트리 인벤 전체 다시 그리기)을 **mini 사본으로 통째로 바꿨다.**
+--   새 인벤은 가방 탭 N 개 × 칸 M 개가 고정이고(아이템의 invIndex 가 곧 자리) 원본이 `INV_FIXED_DRAW_ALL` 한 줄이라
+--   베낄 것이 없다 → **원본이 그린 뒤 칸을 한 번 훑어 덧붙인다**(Inventory_plus_inv_post). 원본을 대체하지 않는다.
+--   훑으며 하는 일 세 가지(각자 설정이 꺼져 있으면 건너뛰고, 셋 다 할 일이 없으면 훑지도 않는다):
+--     ① 인벤 슬롯 개조(설정 slot_mod): 카드 = 일러스트, 스킬젬 = 스킬 아이콘(+ 젬 그림), 제작서 = 만들 아이템,
+--        어시스터 카드 = 몬스터 그림, 거래 불가 아이커 = NoTrade
+--     ② 아이템 개수 합침(설정의 등록 목록 — Inventory_plus_merge_set): 등록한 종류의 **첫 칸에 총 개수(x30), 나머지 칸은 칸 알파 10 으로 거의 감춘다**.
+--        칸이 고정이라 옛 인벤처럼 중복 칸을 없앨 수는 없다(칸을 숨기면 그 자리에 끌어다 놓기가 어긋난다).
+--        🔴 아이콘 SetColorTone 은 slot 안에서 그려지지 않는다(v1.0.40 CCH 카드첩 · v1.1.5 첫 시험 — 둘 다 인게임에서 안 보였다)
+--        → 게임의 검색 · 필터 흐림과 같은 **칸 알파**(SetAlpha)를 쓴다. 분류 보기는 같은 종류를 칸 하나로 그린다(invtree.collect)
+--     ③ 아이커 옵션 검색(설정 icor_search): 게임 검색이 흐리게 한 칸 가운데 아이커 랜덤 옵션 · 스킬젬의 클래스 이름 ·
+--        공백으로 나눈 낱말 중 하나가 맞는 칸을 다시 밝힌다. 게임의 가방 탭 일치 표시는 local 이라 못 고친다 →
+--        검색 직후 한 번 "옵션 일치: n번 가방 k칸" 을 시스템 메시지로 알리고, 지금 가방에 밝은 칸이 없으면 그 가방으로 넘긴다
+--   부르는 곳: INVENTORY_TOTAL_LIST_GET 뒤(훅) · INV_FIXED_APPLY_FILTER 뒤(훅, 검색 · 필터) · INVENTORY_OPEN 뒤 ·
+--     INV_ITEM_ADD / REMOVE / CHANGE_COUNT · UPDATE_LOCK_STATE · INV_ITEM_LIST_GET(0.1초 모아서 한 번)
+--   🔑 표시가 남았는지는 **칸의 자식 컨트롤 / 아이콘 그림 이름**으로 본다. 칸이 고정이라 칸의 UserValue 는 다시 그려도
+--      남지만, 원본이 칸을 비울 때 자식을 전부 지우고(RemoveAllChild) 아이콘을 새로 만든다 → 자식이 없으면 다시 꾸민다
+--   🔑 인벤이 닫혀 있으면 아무것도 하지 않는다(맵 입장 때의 전체 다시 그리기는 원본 시간 그대로). 열 때 한 번 훑는다
+--   (요메뉴 mini 에서) 지운 것: 옛 사본(mini_addons_INVENTORY_TOTAL_LIST_GET · insert_item_fast/finish · dup_pass/dup_rebuild),
+--     정렬 기억(REQ_INV_SORT — 새 인벤에는 정렬이 없고 "정리" 다), 사본 스위치(inv_copy_on.txt),
+--     칸 스킨 바꾸기(에테르 젬 레벨 · 아이커 · 벨트/어깨 — 새 칸은 원본이 등급 바탕 · 레벨 글자를 직접 그린다)
+-- post-process the game's fixed-slot inventory after it draws; nothing of the original is replaced
+-- ============================================================
+local INV_PLUS_PIC = 28 -- 칸(60) 귀퉁이에 얹는 작은 그림 / corner overlay size
+
+-- 귀퉁이 그림 크기: 칸 60 에 28(고정 칸 그대로), 더 작은 칸(분류 보기 12열 46)에는 같은 비율(46 → 21)
+local function inv_plus_pic_size(slot)
+    return math.min(INV_PLUS_PIC, math.floor(INV_PLUS_PIC * slot:GetWidth() / 60 + 0.5))
+end
+
+-- 종류(clsid)마다 한 번만 구하는 값: 필터 종류, 꾸밈 방법, 검색에 쓸 것
+-- per-kind record built once: filter tag, decoration, search hints
+local function inv_plus_rec(clsid)
+    g.inv_rec = g.inv_rec or {}
+    local rec = g.inv_rec[clsid]
+    if rec ~= nil then
+        return rec
+    end
+    rec = {}
+    g.inv_rec[clsid] = rec
+    local cls = GetClassByType("Item", clsid)
+    if cls == nil then
+        return rec
+    end
+    if type(_G["INV_GET_ITEM_TAG"]) == "function" then
+        rec.kind, rec.sub = INV_GET_ITEM_TAG(cls)
+    end
+    rec.name = string.lower(dictionary.ReplaceDicIDInCompStr(cls.Name))
+    local group = TryGetProp(cls, "GroupName", "None")
+    local category = TryGetProp(cls, "MarketCategory", "None")
+    local cls_name = TryGetProp(cls, "ClassName", "None")
+    local skill_name = TryGetProp(cls, "SkillName", "None")
+    if group == "Icor" then
+        rec.icor = true
+        if TryGetProp(cls, "MarketTrade", "None") == "NO" then
+            rec.deco = "icor"
+        end
+    elseif category == "Gem_GemSkill" or (group == "Gem" and skill_name ~= nil and skill_name ~= "None") then
+        rec.gem_skill = skill_name
+        local skill_cls = GetClass("Skill", skill_name)
+        local skill_icon = skill_cls and TryGetProp(skill_cls, "Icon", "None") or "None"
+        if skill_icon ~= "None" then
+            rec.deco = "gem"
+            rec.icon = "icon_" .. skill_icon
+            rec.base = GET_ITEM_ICON_IMAGE(cls)
+        end
+    elseif string.find(cls_name, "^Ancient_Card_") ~= nil then
+        local mon_cls = GetClass("Monster", (string.gsub(cls_name, "Ancient_Card_", "Ancient_")))
+        local mon_icon = mon_cls and TryGetProp(mon_cls, "Icon", "None") or "None"
+        if mon_icon ~= "None" then
+            rec.deco = "ancient"
+            rec.pic = mon_icon
+        end
+    elseif rec.kind == "Card" and string.find(category, "Summon", 1, true) == nil then
+        local art = TryGetProp(cls, "TooltipImage", "None")
+        local base = GET_ITEM_ICON_IMAGE(cls)
+        if art ~= nil and art ~= "None" and art ~= base then
+            rec.deco = "card"
+            rec.icon = art
+            rec.base = base
+        end
+    elseif rec.kind == "Craft" and rec.sub == "Recipe" then
+        local recipe_cls = GetClass("Recipe", cls_name)
+        local target_cls = recipe_cls and GetClass("Item", TryGetProp(recipe_cls, "TargetItem", "None")) or nil
+        if target_cls ~= nil then
+            rec.deco = "recipe"
+            rec.pic = GET_ITEM_ICON_IMAGE(target_cls)
+            rec.tip = target_cls
+        end
+    end
+    return rec
+end
+
+-- 칸 귀퉁이의 작은 그림. want 가 아니면 지운다. 바뀐 것이 있으면 true
+-- a small corner picture on the slot; removed when not wanted
+local function inv_plus_pic(slot, name, want, x, y, image, tip_cls)
+    local pic = slot:GetChild(name)
+    if not want then
+        if pic ~= nil then
+            DESTROY_CHILD_BYNAME(slot, name)
+            return true
+        end
+        return false
+    end
+    if pic ~= nil then
+        return false
+    end
+    local size = inv_plus_pic_size(slot)
+    pic = slot:CreateOrGetControl("picture", name, x, y, size, size)
+    AUTO_CAST(pic)
+    pic:SetEnableStretch(1)
+    pic:SetImage(image)
+    pic:Resize(size, size) -- SetImage 가 크기를 원본으로 되돌린다
+    pic:SetOffset(x, y)
+    if tip_cls ~= nil then
+        -- 제작서: 그림에 올리면 만들 아이템의 툴팁(옛 동작 그대로). 그 귀퉁이는 클릭이 그림에 먼저 닿는다
+        SET_ITEM_TOOLTIP_TYPE(pic, tip_cls.ClassID, tip_cls, "accountwarehouse")
+    else
+        pic:EnableHitTest(0)
+    end
+    return true
+end
+
+-- 아이콘 그림 바꾸기(카드 일러스트 · 스킬 아이콘). 지금 그림 이름을 보고 다를 때만 바꾼다
+-- swap the icon image only when it differs from the wanted one
+local function inv_plus_icon(icon, info, rec, want)
+    local now = info:GetImageName()
+    local target = want and rec.icon or rec.base
+    if now == target or (not want and now ~= rec.icon) then
+        return false
+    end
+    icon:Set(target, "Item", info.type, info.ext, info:GetIESID(), info.count)
+    return true
+end
+
+local function inv_plus_deco(slot, icon, info, rec, want)
+    local d = rec.deco
+    if d == "card" then
+        return inv_plus_icon(icon, info, rec, want)
+    elseif d == "gem" then
+        local a = inv_plus_icon(icon, info, rec, want)
+        local b = inv_plus_pic(slot, "nx_skill_pic", want, 0, 0, rec.base, nil)
+        return a or b
+    elseif d == "recipe" then
+        return inv_plus_pic(slot, "nx_recipe_pic", want, slot:GetWidth() - inv_plus_pic_size(slot), 0, rec.pic, rec.tip)
+    elseif d == "ancient" then
+        return inv_plus_pic(slot, "nx_ancient_pic", want, 0, 0, rec.pic, nil)
+    elseif d == "icor" then
+        local trade = slot:GetChild("nx_trade")
+        if want and trade == nil then
+            trade = slot:CreateOrGetControl("richtext", "nx_trade", 3, 2, 50, 12)
+            AUTO_CAST(trade)
+            trade:SetText("{ol}{s10}NoTrade")
+            trade:EnableHitTest(0)
+            return true
+        elseif not want and trade ~= nil then
+            DESTROY_CHILD_BYNAME(slot, "nx_trade")
+            return true
+        end
+    end
+    return false
+end
+
+-- 합친 나머지 칸의 알파(게임의 검색 · 필터 흐림은 35). 0 으로 하지 않는 이유: 칸의 클릭 · 끌기는 게임 그대로 살아 있어
+-- 완전히 안 보이면 빈 곳을 우클릭했다가 아이템을 쓰게 된다 → 희미하게 남긴다
+local INV_PLUS_DUP_ALPHA = 10
+
+-- 원본 _INV_SET_SLOT_ALPHA 와 같은 일: 칸 알파는 자식에게 넘어가지 않아 자식(과 그 자식)에게도 준다
+-- same job as the client's local _INV_SET_SLOT_ALPHA
+local function inv_plus_set_alpha(slot, alpha)
+    slot:SetAlpha(alpha)
+    slot:SetUserValue("INV_SLOT_ALPHA", alpha)
+    for i = 0, slot:GetChildCount() - 1 do
+        local child = slot:GetChildByIndex(i)
+        if child ~= nil then
+            child:SetAlpha(alpha)
+            for j = 0, child:GetChildCount() - 1 do
+                local sub = child:GetChildByIndex(j)
+                if sub ~= nil then
+                    sub:SetAlpha(alpha)
+                end
+            end
+        end
+    end
+end
+
+-- 합침으로 흐린 칸을 되돌린다. 가방 칸은 게임이 정하는 알파(검색 · 필터)로, 분류 보기 칸은 100 으로
+local function inv_plus_dup_unhide(slot, guid, own)
+    if not own and type(_G["INV_REFRESH_SLOT_FILTER_ALPHA"]) == "function" then
+        INV_REFRESH_SLOT_FILTER_ALPHA(ui.GetFrame("inventory"), 0, guid)
+        local alpha = slot:GetUserIValue("INV_SLOT_ALPHA")
+        -- 게임은 자기 자식만 되돌린다 → 우리 꾸밈(nx_*) 까지 같은 알파로
+        inv_plus_set_alpha(slot, (alpha > 0 and alpha <= 100) and alpha or 100)
+    else
+        inv_plus_set_alpha(slot, 100)
+    end
+end
+
+-- 개수 합침 표시. 칸의 MINI_DUP = "F"(첫 칸) / "D<guid>"(흐린 아이템) / "N". 되돌릴 때 · 검색 밝히기에서 읽는다
+-- own = 분류 보기 칸(게임 고정 칸이 아니다)
+-- merge marks: the first slot of a registered kind shows the total, the others are faded out (slot alpha)
+local function inv_plus_dup(slot, icon, info, clsid, im_set, seen, totals, own)
+    local state, total = "N", 0
+    if im_set ~= nil and im_set[clsid] then
+        total = totals[clsid]
+        if total == nil then
+            total = tonumber(session.GetInvItemCountByType(clsid)) or 0
+            totals[clsid] = total
+        end
+        if seen[clsid] then
+            state = "D"
+        else
+            seen[clsid] = true
+            if total >= 2 then
+                state = "F"
+            end
+        end
+    end
+    local prev = slot:GetUserValue("NX_INV_DUP")
+    local guid = info:GetIESID()
+    if state == "F" then
+        local cnt = slot:CreateOrGetControl("richtext", "nx_dup_cnt", 2, 2, 44, 16)
+        AUTO_CAST(cnt)
+        -- 좁은 칸(분류 보기 12열 46)에서는 한 단계 작게 — "x12345" 가 칸 오른쪽으로 넘치지 않게
+        cnt:SetText((slot:GetWidth() < 56 and "{ol}{s12}{#FFDD55}x" or "{ol}{s14}{#FFDD55}x") .. total)
+        cnt:EnableHitTest(0)
+        -- 오른쪽 아래에 붙인다(겹치지 않는 아이템이라 원본의 개수 글자는 없다) / bottom right
+        cnt:SetOffset(math.max(2, slot:GetWidth() - cnt:GetWidth() - 3), slot:GetHeight() - 18)
+        if prev == "D" .. guid then
+            inv_plus_dup_unhide(slot, guid, own)
+        end
+        if prev ~= "F" then
+            slot:SetUserValue("NX_INV_DUP", "F")
+        end
+        return true
+    elseif state == "D" then
+        if slot:GetChild("nx_dup_cnt") ~= nil then
+            DESTROY_CHILD_BYNAME(slot, "nx_dup_cnt")
+        end
+        -- 원본이 칸을 다시 그리거나 검색 · 필터를 다시 걸면 알파가 돌아오므로 매번 다시 입힌다 / re-applied on every pass
+        inv_plus_set_alpha(slot, INV_PLUS_DUP_ALPHA)
+        if prev ~= "D" .. guid then
+            slot:SetUserValue("NX_INV_DUP", "D" .. guid)
+        end
+        return true
+    elseif prev ~= "None" and prev ~= "N" then
+        -- 우리가 꾸몄던 칸이 대상에서 벗어났다(하나만 남았거나 다른 아이템이 들어왔다) → 되돌린다
+        -- (다른 아이템이 들어왔으면 게임이 칸을 새로 그려 알파도 이미 게임 값이다)
+        if slot:GetChild("nx_dup_cnt") ~= nil then
+            DESTROY_CHILD_BYNAME(slot, "nx_dup_cnt")
+        end
+        if prev == "D" .. guid then
+            inv_plus_dup_unhide(slot, guid, own)
+        end
+        slot:SetUserValue("NX_INV_DUP", "N")
+    end
+    return false
+end
+
+local function inv_plus_word_match(text, keywords)
+    if text == nil then
+        return false
+    end
+    for _, word in ipairs(keywords) do
+        if string.find(text, word, 1, true) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- 게임 검색(아이템 이름 통째 일치)이 못 찾은 칸을 더 본다: 아이커 랜덤 옵션 · 스킬젬의 클래스 · 낱말 OR
+-- what the game's own name search misses: icor random options, skill gem classes, OR over words
+local function inv_plus_extra_match(guid, rec, keywords)
+    if rec.icor then
+        local inv_item = session.GetInvItemByGuid(guid)
+        local obj = inv_item and GetIES(inv_item:GetObject()) or nil
+        if obj ~= nil then
+            for i = 1, 5 do
+                local option = TryGetProp(obj, "RandomOption_" .. i, "None")
+                if option ~= nil and option ~= "None" then
+                    local text = string.lower(dictionary.ReplaceDicIDInCompStr(ClMsg(option)))
+                    if inv_plus_word_match(text, keywords) then
+                        return true
+                    end
+                end
+            end
+        end
+    elseif rec.gem_skill ~= nil and Inventory_plus_gem_match(rec.gem_skill, keywords) then
+        return true
+    end
+    if #keywords > 1 then
+        return inv_plus_word_match(rec.name, keywords)
+    end
+    return false
+end
+
+
+-- 칸을 한 번 훑는다. reason 은 로그 · "search_go"(검색 직후: 알림 + 가방 넘기기) 구별용.
+-- nexus: reason "off"(기능을 껐을 때 되돌리기)만은 인벤이 닫혀 있어도 돈다 — 칸은 닫혀 있어도 남아 있고, 다시 열 때는 훅이 쉰다
+-- one walk over every slot; does nothing while the inventory is closed (except the "off" revert pass)
+function Inventory_plus_inv_post(inventory, reason)
+    if inventory == nil or (inventory:IsVisible() ~= 1 and reason ~= "off") then
+        return
+    end
+    if type(_G["INV_FIXED_SLOTSET_OF_TAB"]) ~= "function" or type(INV_TAB_COUNT) ~= "number" then
+        return
+    end
+    -- 분류 보기 중에는 고정 칸이 숨겨져 있다 → 그쪽(invtree.post)이 자기 칸에 같은 꾸밈을 한다. 가방 보기로 돌아올 때 한 번 훑는다
+    if g.invtree ~= nil and g.invtree.shown == true then
+        if reason == "im" then
+            -- 개수 합침 등록 · 해제 · 켜고 끄기(설정창 · 등록 창 — Inventory_plus_merge_refresh): 분류 보기는 합친 목록으로 다시 그린다
+            Inventory_plus_invtree_notify("im", false, nil)
+        end
+        return
+    end
+    local want_deco = Inventory_plus_opt("slot_mod")
+    local do_deco = want_deco or g.inv_deco_revert == true
+    local im_set = nil
+    im_set = Inventory_plus_merge_set()
+    local do_dup = (im_set ~= nil) or g.inv_dup_marked == true
+    local keywords = nil
+    if Inventory_plus_opt("icor_search") then
+        local cap = inventory:GetUserValue("SEARCH_CAP")
+        if cap ~= nil and cap ~= "None" and cap ~= "" then
+            keywords = {}
+            for word in string.gmatch(string.lower(cap), "%S+") do
+                keywords[#keywords + 1] = word
+            end
+            if #keywords == 0 then
+                keywords = nil
+            end
+        end
+    end
+    if not do_deco and not do_dup and keywords == nil then
+        return
+    end
+    local t0 = imcTime.GetAppTimeMS()
+    local filter = inventory:GetUserValue("INV_QUICK_FILTER")
+    local detail = inventory:GetUserValue("INV_FILTER_DETAIL")
+    if filter == nil or filter == "None" then
+        filter = "All"
+    end
+    local n_slot, n_deco, n_dup, n_hit = 0, 0, 0, 0
+    local seen, totals, lit, extra = {}, {}, {}, {}
+    for t = 0, INV_TAB_COUNT do
+        local slotset = INV_FIXED_SLOTSET_OF_TAB(inventory, t)
+        if slotset ~= nil then
+            for i = 0, slotset:GetSlotCount() - 1 do
+                local slot = slotset:GetSlotByIndex(i)
+                local icon = slot and slot:GetIcon() or nil
+                if icon ~= nil then
+                    n_slot = n_slot + 1
+                    local info = icon:GetInfo()
+                    local clsid = info.type
+                    local rec = inv_plus_rec(clsid)
+                    if do_deco and rec.deco ~= nil and inv_plus_deco(slot, icon, info, rec, want_deco) then
+                        n_deco = n_deco + 1
+                    end
+                    local merged_away = false
+                    if do_dup and inv_plus_dup(slot, icon, info, clsid, im_set, seen, totals) then
+                        n_dup = n_dup + 1
+                        merged_away = string.sub(slot:GetUserValue("NX_INV_DUP"), 1, 1) == "D"
+                    end
+                    -- 합쳐서 감춘 칸은 옵션 검색이 다시 밝히지 않는다(첫 칸이 대신 보인다)
+                    if keywords ~= nil and not merged_away then
+                        local alpha = slot:GetUserIValue("INV_SLOT_ALPHA")
+                        if alpha > 0 and alpha < 100 then
+                            local pass = (filter == "All") or (rec.kind == filter and
+                                             (detail == nil or detail == "None" or detail == "All" or rec.sub == detail))
+                            if pass and inv_plus_extra_match(info:GetIESID(), rec, keywords) then
+                                inv_plus_set_alpha(slot, 100)
+                                n_hit = n_hit + 1
+                                extra[t] = (extra[t] or 0) + 1
+                            end
+                        else
+                            lit[t] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    g.inv_deco_revert = nil
+    g.inv_dup_marked = (im_set ~= nil) or nil
+    if reason == "search_go" and n_hit > 0 then
+        local parts = {}
+        local first = nil
+        for t = 0, INV_TAB_COUNT do
+            if extra[t] ~= nil then
+                first = first or t
+                local bag = (t < INV_TAB_COUNT) and tostring(t + 1) or "!"
+                parts[#parts + 1] = Indun_panel_entry_t(bag .. "번 가방 " .. extra[t] .. "칸", "バッグ" .. bag .. ": " .. extra[t],
+                    "bag " .. bag .. ": " .. extra[t])
+            end
+        end
+        ui.SysMsg(Indun_panel_entry_t("옵션 · 낱말 일치: ", "オプション・単語一致: ", "Option / word matches: ") ..
+                      table.concat(parts, " · "))
+        local tab = GET_CHILD_RECURSIVELY(inventory, "inventype_Tab")
+        if tab ~= nil and first ~= nil then
+            AUTO_CAST(tab)
+            local cur = tab:GetSelectItemIndex()
+            if not lit[cur] and extra[cur] == nil then
+                tab:SelectTab(first)
+            end
+        end
+    end
+    if n_deco > 0 or n_hit > 0 then
+        inventory:Invalidate()
+    end
+    local ms = imcTime.GetAppTimeMS() - t0
+    g.inv_post_ms = ms
+    Inventory_plus_perf(ms, 5, "inv post (%s) 칸 %d · 꾸밈 %d · 합침 %d · 검색 %d", tostring(reason), n_slot, n_deco, n_dup,
+        n_hit)
+end
+
+-- 후처리를 pcall 로 돌리고 에러는 처음 몇 번만 적는다(원본 그리기는 이미 끝났다 — 에러가 나도 인벤은 멀쩡하다)
+-- the pass under pcall; the game's own drawing is already done when this runs
+-- nexus: 재진입 깃발 — 훑기 도중 SelectTab(검색 직후 가방 넘기기)이 게임 필터를 다시 불러 이 함수로 돌아와도 한 번만 돈다
+-- re-entry flag: a SelectTab inside the pass can call the filter hook again
+local function inv_plus_post_safe(inventory, reason)
+    if g.inv_post_busy == true then
+        return
+    end
+    g.inv_post_busy = true
+    local ok, err = pcall(Inventory_plus_inv_post, inventory, reason)
+    g.inv_post_busy = nil
+    if not ok then
+        g.inv_post_err_n = (g.inv_post_err_n or 0) + 1
+        if g.inv_post_err_n <= 3 then
+            Inventory_plus_perf(1, 0, "inv post 에러 (%s): %s", tostring(reason), tostring(err))
+        end
+    end
+end
+
+-- 인벤 전체 다시 그리기(맵 입장 · 수리 · 정리 때 클라가 부른다): 원본 그대로 + 후처리. 걸린 시간을 잰다
+-- the full redraw: the original untouched, then our pass; both are timed
+function Inventory_plus_INVENTORY_TOTAL_LIST_GET(frame, set_pos, is_ignore_lift_icon, inven_type_str)
+    local t0 = imcTime.GetAppTimeMS()
+    local origin = g.FUNCS and g.FUNCS["INVENTORY_TOTAL_LIST_GET"]
+    -- nexus: 훅은 한 번 걸면 게임을 끌 때까지 남는다 → 기능이 꺼져 있으면 원본만 / feature off: the original only
+    if not Inventory_plus_on() then
+        if origin ~= nil then
+            return origin(frame, set_pos, is_ignore_lift_icon, inven_type_str)
+        end
+        return
+    end
+    if origin ~= nil then
+        origin(frame, set_pos, is_ignore_lift_icon, inven_type_str)
+    end
+    local t1 = imcTime.GetAppTimeMS()
+    g.inv_post_ms = 0
+    inv_plus_post_safe(ui.GetFrame("inventory"), "total")
+    Inventory_plus_invtree_notify("total", true, nil)
+    Inventory_plus_perf(imcTime.GetAppTimeMS() - t0, 20, "INVENTORY_TOTAL_LIST_GET 원본 %d + 후처리 %d", t1 - t0,
+        g.inv_post_ms or 0)
+end
+
+-- 검색 · 필터 적용: 원본이 칸을 흐리게 한 뒤에 옵션 검색을 덧붙인다
+-- search / filter applied: the original dims the slots first
+-- 🔑 yomae v1.1.5 덧붙임(주인 "인벤에서 아이템 검색은 안되네"): 요메뉴에서는 이 훅이 core 가드보다 **먼저** 걸려
+--    에러가 로그에 안 남았다. 원본은 pcall 로 불러 실패해도 분류 보기 알림 · 로그는 하고, 에러는 그대로 다시 던진다
+--    (게임 쪽 동작은 요메뉴가 없을 때와 같다). 검색어가 바뀔 때마다 `[inv search]` 한 줄을 남긴다
+--    nexus: g.setup_hook 의 에러 가드가 다시 던진 에러를 debug_log.txt 에 `ERROR INV_FIXED_APPLY_FILTER` 로 남기고 멈춘다
+function Inventory_plus_INV_FIXED_APPLY_FILTER(frame, go_first)
+    local origin = g.FUNCS and g.FUNCS["INV_FIXED_APPLY_FILTER"]
+    if not Inventory_plus_on() then
+        if origin ~= nil then
+            return origin(frame, go_first)
+        end
+        return
+    end
+    local ok, err = true, nil
+    if origin ~= nil then
+        ok, err = pcall(origin, frame, go_first)
+    end
+    local inventory = ui.GetFrame("inventory")
+    local cap = inventory and inventory:GetUserValue("SEARCH_CAP") or ""
+    if cap == nil or cap == "None" then
+        cap = ""
+    end
+    if not ok or (g.inv_search_logged or "") ~= cap then
+        g.inv_search_logged = cap
+        local st = g.invtree
+        Inventory_plus_perf(1, 0, "[inv search] '%s' · 보기 %s · 원본 %s%s", cap,
+            (st ~= nil and st.shown == true) and "분류" or "가방", origin ~= nil and (ok and "ok" or "에러") or "없음",
+            ok and "" or (" " .. tostring(err)))
+    end
+    -- 원본이 칸 알파를 검색 · 필터 값으로 다시 정한다 → 개수 합침으로 감춘 칸도 다시 감춰야 한다
+    if ok and (Inventory_plus_opt("icor_search") or g.inv_dup_marked == true) then
+        inv_plus_post_safe(inventory, go_first and "search_go" or "search")
+    end
+    Inventory_plus_invtree_notify("search", false, nil) -- 분류 보기는 검색어로 걸러서 다시 그린다
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- 아이템이 들고 날 때: 원본이 그 칸만 다시 그린다 → 0.1초 모아서 한 번 훑는다(닫혀 있으면 아무것도 안 한다)
+-- item messages: one debounced pass, nothing while the inventory is closed
+function Inventory_plus_inv_post_msg(frame, msg, arg_str, arg_num)
+    if not Inventory_plus_on() then
+        return
+    end
+    Inventory_plus_invtree_MSG(frame, msg, arg_str, arg_num) -- 분류 보기(꺼져 있으면 바로 돌아온다)
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or inventory:IsVisible() ~= 1 then
+        return
+    end
+    g.inv_post_reason = msg
+    local now = imcTime.GetAppTimeMS()
+    -- 예약이 돌지 못하고 사라진 경우(창이 닫혔다)를 대비해 1초가 지난 예약은 없는 것으로 본다
+    if g.inv_post_armed ~= nil and now - g.inv_post_armed < 1000 then
+        return
+    end
+    g.inv_post_armed = now
+    inventory:RunUpdateScript("Inventory_plus_inv_post_tick", 0.1)
+end
+
+function Inventory_plus_inv_post_tick(frame)
+    g.inv_post_armed = nil
+    Inventory_plus_invtree_title() -- 인벤을 연 0.1초 뒤: 제목 줄 버튼 자리 맞춤
+    inv_plus_post_safe(ui.GetFrame("inventory"), g.inv_post_reason or "msg")
+    return 0
+end
+
+-- 인벤을 열 때: 닫혀 있는 동안의 변경을 한 번에 훑는다(원본 INVENTORY_OPEN 이 먼저 돈 뒤다)
+-- on open: one pass for everything that changed while it was closed
+function Inventory_plus_INVENTORY_OPEN(my_frame, my_msg)
+    g.get_event_args(my_msg)
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or not Inventory_plus_on() then
+        return
+    end
+    inv_plus_post_safe(inventory, "open")
+    -- OpenScp 가 도는 순간에는 창이 아직 안 보이는 것으로 나올 수 있다 → 0.1초 뒤에 한 번 더(틱은 보일 때만 돈다)
+    g.inv_post_reason = "open"
+    g.inv_post_armed = imcTime.GetAppTimeMS()
+    inventory:RunUpdateScript("Inventory_plus_inv_post_tick", 0.1)
+    -- 분류 보기(아래 invtree): 켜져 있으면 게임 칸을 숨기고 곧 그린다
+    local ok, err = pcall(Inventory_plus_invtree_open)
+    if not ok then
+        Inventory_plus_perf(1, 0, "inv tree open 에러: %s", tostring(err))
+    end
+end
+
+-- 메뉴에서 "인벤 슬롯 개조" 를 켜고 끌 때: 끄면 꾸민 칸을 되돌린다
+-- the menu toggle: turning it off restores the decorated slots
+function Inventory_plus_inv_mod_changed()
+    g.inv_deco_revert = true
+    inv_plus_post_safe(ui.GetFrame("inventory"), "toggle")
+    Inventory_plus_invtree_notify("toggle", false, nil)
+end
+
+-- ============================================================
+-- 인벤 분류 보기 (v1.1.5, 2026-12-15) — 새 인벤 창 **안에** 옛 "종류 탭 + 트리" 를 덧그린다
+--   주인: "분류로 구분이 안되어있어서 너무 힘들어 … 원래 탭 그대로 하고 즐겨찾기 추가하자."
+--   조사 · 설계: .claude/docs/research-2026-12-15-old-inventory.md (B′안), 기록: changelog-2026-12-15-v1.1.5.md
+--   ■ 모양: 인벤 제목 줄의 [분류 보기 ⇄ 가방 보기] 버튼(nx_tree_toggle). 분류 보기에서는 게임의 고정 칸 가방
+--     (invFixedGbox_0~N · over)과 가방 탭 줄을 **숨기기만** 하고(지우지 않는다 — guid 로 칸을 찾는 다른 창 · nexus 는 그대로 돈다)
+--     그 자리(게임의 크기 본 invFixedGboxTpl 의 x · 폭 · 아래 끝, 위 끝은 가방 탭 줄 자리까지 당긴 y 30)에 올린다: 왼쪽 세로 탭 12개(옛 11탭 + 즐겨찾기) · 오른쪽 스크롤 상자(nx_tree_body) 안에
+--     큰 묶음 머리글 > 분류 머리글 > 슬롯셋(nx_tree_ss_<옛 sset 이름>). 머리글을 누르면 접힌다
+--     `tree` 컨트롤은 쓰지 않는다 — 머리글(richtext)과 슬롯셋의 y 를 직접 쌓는다(부분 갱신 · 접기가 단순해지고 옛 tree API 에 기대지 않는다)
+--   ■ 분류: nexus 의 공용 함수 g.item_old_category(item_cls)(이 파일 위쪽, 옛 inven_baseid 표를 옮겨 둔 것)만 쓴다.
+--     row.InvenTabName = 탭, row.TreeGroup(Caption) = 큰 묶음, row.slotset / row.TreeSSetTitle = 분류, row.ClassID = 표시 순서.
+--     같은 표를 여기에 따로 만들지 않는다. 그 함수가 없으면(nexus 로드 실패) 버튼을 숨기고 로그 한 줄
+--   ■ 칸: 게임 것 그대로 — UPDATE_INVENTORY_SLOT + INV_ICON_SETINFO(비고정 칸 분기)가 아이콘 · 툴팁 · 우클릭 사용 ·
+--     상점 체크 · 끌기를 붙인다. 창 이름이 inventory 라 끌어서 다른 창에 놓기도 그대로 통과한다
+--   🔴 드래그 안전장치(장비가 벗겨지는 사고 금지) — 게임 INVENTORY_ON_DROP 은 "인벤 → 인벤인데 출발 칸이 고정 칸이 아니면"
+--     item.UnEquip(iconInfo.ext) 를 부른다(옛 인벤에 장비 칸이 같이 있던 때의 흔적). 분류 보기 칸의 ext 는 invIndex 라
+--     엉뚱한 번호로 장비 해제 요청이 나간다. 세 겹으로 막는다:
+--       ① 분류 보기 칸 · 상자의 ui.DROP = Inventory_plus_invtree_ON_DROP (인벤에서 끈 것이면 아무것도 안 한다)
+--       ② 분류 보기 동안 고정 칸 상자를 숨겨 놓을 자리를 없앤다. 게임이 가방 탭을 바꾸면(검색 · 장비 해제 표시) 그 가방 상자가
+--          다시 보이는데, 알림(notify)을 받는 즉시와 다시 그릴 때마다 도로 숨긴다. 게임 함수에 훅을 더 걸지 않으려고
+--          (INV_FIXED_* 는 파일 지역 상태를 쥐고 있다) 이렇게 했다 — 잠깐(0.1초 안) 겹쳐 보일 수 있고, 그때도 ③ 이 막는다
+--       ③ INVENTORY_ON_DROP 훅: 끌어온 아이콘의 칸이 분류 보기 슬롯셋(nx_tree_ss_*)이거나, 분류 보기 중이고 인벤 → 인벤 ·
+--          비고정 칸이면 **원본을 부르지 않는다**(인벤 창 · 가방 탭 버튼 · 고정 칸 어디에 놓아도 이 함수로 모인다)
+--     분류 보기 안에서의 자리 옮기기 · 정리 · 우선 보관은 지원하지 않는다(가방 보기에서 한다)
+--   ■ 즐겨찾기: 분류 보기 칸을 **Alt + 좌클릭** → 넣기 / 빼기(칸 귀퉁이에 별). 장비는 그 한 개(guid), 나머지는 종류(ClassID).
+--     계정 단위로 저장한다(../addons/_nexus_addons/<AID>/inventory_plus_tree.json — 보기 · 탭 · 접힌 머리글과 같은 파일):
+--     물약 · 큐브 · 재료는 캐릭터마다 다시 고를 이유가 없고, guid 로 넣은 장비는 팀 창고로 옮겨도 따라간다
+--   ■ 갱신: 아이템 메시지 → 0.1초 모아서 한 번(Inventory_plus_invtree_tick). 칸마다 "guid:개수:invIndex" 를 기억해 달라진 칸만 다시 채운다.
+--     끌고 있는 동안은 미룬다. 인벤이 닫혀 있으면 표시만 해 두고 열 때 그린다. 꺼져 있으면 비용 0
+--   ■ 새 아이템(주인 2026-12-15 "새로 추가된 아이템 있으면 … 오른쪽 상단에 N"): 게임 깃발 inv_item.isNew 그대로. 세로 탭 오른쪽 위에
+--     빨간 원 + 노란 N(invtree.tab_badge) — 인벤을 닫을 때까지 남고, 다음에 열 때 지난번 열어 본 탭만 꺼진다(invtree.new_commit).
+--     보고 있는 탭을 한 번 더 누르면 그 탭의 새 아이템 칸으로 차례로 스크롤하고 칸을 잠깐 반짝인다(invtree.jump_pick · blink). 칸에는 게임 가방 칸과 같은 NEW 띠(invtree.new_label).
+--     깃발 자체는 게임 규칙대로 가방 보기 칸에 마우스를 올려야 꺼진다(분류 보기 칸은 게임 INV_ON_NEW_ITEM_TOOLTIP 이 고정 칸만 봐서 안 꺼진다)
+--   ■ 인벤 후처리(슬롯 개조 · 개수 합침)는 분류 보기 칸에 같은 함수를 돌린다. 검색칸(SEARCH_CAP)은 **걸러서** 그린다
+--     (이름 포함 + 아이커 옵션 검색이 켜져 있으면 옵션 · 낱말). 게임의 종류 필터는 탭과 겹치므로 무시한다
+--   ■ 다른 창이 인벤 칸에 표시를 거는 동안(SET_SLOT_APPLY_FUNC — 주문서 대상 고르기 등)은 그 표시가 고정 칸에만 되므로
+--     자동으로 가방 보기를 보여 주고, 풀리면 분류 보기로 돌아온다
+--   ■ 실패(함수 없음 · 그리기 에러)하면 가방 보기로 되돌리고 debug_log.txt 에 한 줄(저장된 설정은 건드리지 않는다)
+-- a category view (old tabs + tree) drawn inside the game's inventory frame; the game's own slots are only hidden
+-- ============================================================
+local invtree = {
+    SS = "nx_tree_ss_",
+    -- 한 줄 칸 수(주인 2026-12-15 "한줄에 10개 → 12개"). 칸 크기 · 간격은 invtree.cell 한 곳에서 이 값으로 계산한다
+    COLS = 12,
+    SPC = 2,
+    TAB_W = 38, -- 세로 탭 그림 원본 크기(baseskinset.xml:12301 inventory_main imgrect 39 0 38 61 — 다른 탭 그림도 같다)
+    TAB_H = 61,
+    TOP = 30, -- 분류 보기의 세로 탭 · 스크롤 상자 위 끝(inventoryGbox 안 y). 게임 크기 본은 110 — 그 위 가방 탭 줄 자리를 쓴다
+    -- {key(= row.InvenTabName), 탭 그림, kr, jp, en} — 즐겨찾기가 맨 위(주인 지시 2026-12-15 "즐겨찾기를 가장 위로"), 그 아래는 옛 탭 순서.
+    -- 고른 탭은 **키 이름**(st.tab = "Fav" · "All" …)으로 기억하므로 순서를 바꿔도 다른 탭을 가리키지 않는다
+    TABS = {{"Fav", "inventory_main", "즐겨찾기", "お気に入り", "Favorites"},
+            {"All", "inventory_main", "모두 보기", "すべて", "All"},
+            {"Equip", "inventory_equip", "장비", "装備", "Equipment"},
+            {"Consume", "inventory_supplies", "소비", "消費", "Consumables"},
+            {"Recipe", "inventory_recipe", "제작서", "製作書", "Recipes"},
+            {"Card", "inventory_card", "카드", "カード", "Cards"},
+            {"Etc", "inventory_material", "재료", "材料", "Materials"},
+            {"Gem", "inventory_gem", "젬", "ジェム", "Gems"},
+            {"Premium", "inventory_premium", "프리미엄", "プレミアム", "Premium"},
+            {"Housing", "inventory_housing", "하우징", "ハウジング", "Housing"},
+            {"Pharmacy", "alchemy_item_tab", "비약 연성술", "秘薬錬成術", "Pharmacy"},
+            {"Quest", "inventory_quest", "퀘스트", "クエスト", "Quest"}},
+    -- 분류 보기 동안 숨기는 게임 컨트롤(inventoryGbox 의 자식). SHOW 는 나갈 때 다시 보이게 하고,
+    -- COND 는 게임이 조건에 따라 켜는 것이라 나갈 때 게임 함수(INV_FIXED_UPDATE_TAB_COUNT)에 맡긴다
+    SHOW = {"invNamedTabs", "invTabRack", "invTabNameText", "invTabSlotCount", "inventoryitemGbox"},
+    COND = {"invTabPriorityStatus", "invFilterResult", "invHereResult", "invOtherBags", "invResetConditions",
+            "invTabDropHint"}
+}
+
+function invtree.log(fmt, ...)
+    Inventory_plus_perf(1, 0, fmt, ...)
+end
+
+-- 상태(보기 · 탭 · 즐겨찾기 · 접힌 머리글). 파일은 처음 한 번만 읽는다(계정이 바뀌어 경로가 달라지면 다시)
+-- nexus: st.want = 사용자가 고른 보기(저장값), st.on = 지금 분류 보기를 쓰는가(= want 이고 기능 · "분류 보기" 설정이 켜짐).
+--   기능을 끄거나 실패해도 저장값(want)은 그대로 — 다시 켜면 고른 보기로 돌아온다
+-- st.want = the saved choice, st.on = effective (want and the feature / tree option are on)
+function invtree.state()
+    local st = g.invtree
+    if st == nil then
+        st = {}
+        g.invtree = st
+    end
+    local path = Inventory_plus_tree_path()
+    if st.loaded ~= true or st.path ~= path then
+        st.loaded = true
+        st.path = path
+        local saved = g.load_json(st.path)
+        if type(saved) ~= "table" then
+            saved = {}
+        end
+        st.want = (saved.on == 1)
+        st.on = st.want and invtree.enabled()
+        st.tab = type(saved.tab) == "string" and saved.tab or "All"
+        st.fav = type(saved.fav) == "table" and saved.fav or {}
+        st.closed = type(saved.closed) == "table" and saved.closed or {}
+        st.sig = {}
+        st.heads = {}
+    end
+    return st
+end
+
+function invtree.save(st)
+    g.save_json(st.path, {
+        on = st.want and 1 or 0,
+        tab = st.tab,
+        fav = st.fav,
+        closed = st.closed
+    })
+end
+
+-- 기능(inventory_plus)과 그 안의 "분류 보기" 설정이 켜져 있나 / the feature and its tree option are on
+function invtree.enabled()
+    return Inventory_plus_opt("tree")
+end
+
+-- 설정이 바뀐 뒤 effective 값을 다시 맞춘다 / re-derive st.on after a setting change
+function invtree.sync()
+    local st = invtree.state()
+    -- 그리기에 실패한 세션(st.failed — invtree.fail)은 버튼을 누를 때까지 다시 시도하지 않는다(맵마다 실패 메시지가 뜨지 않게)
+    st.on = (st.want == true) and st.failed ~= true and invtree.enabled()
+    if not st.on then
+        st.temp_off = nil
+    end
+    return st
+end
+
+-- 분류표(g.item_old_category)가 있는 곳 = 이 파일의 g. 요메뉴에서는 다른 청크라 찾아야 했다
+function invtree.nexus()
+    if type(g.item_old_category) == "function" then
+        return g
+    end
+    return nil
+end
+
+function invtree.supported()
+    return type(_G["INV_ICON_SETINFO"]) == "function" and type(_G["UPDATE_INVENTORY_SLOT"]) == "function" and
+               type(_G["INV_FIXED_IS_FIXED_SLOT"]) == "function" and type(INV_TAB_COUNT) == "number" and
+               invtree.nexus() ~= nil
+end
+
+function invtree.group(inventory)
+    local group = inventory:GetChild("inventoryGbox")
+    if group ~= nil then
+        AUTO_CAST(group)
+    end
+    return group
+end
+
+function invtree.fixed_name(t)
+    return "invFixedGbox_" .. (t < INV_TAB_COUNT and tostring(t) or "over")
+end
+
+-- 게임의 고정 칸 상자 · 가방 탭 줄을 숨긴다(보이는 것만 건드린다 → 여러 번 불러도 싸다)
+function invtree.hide_game(inventory)
+    local group = invtree.group(inventory)
+    if group == nil then
+        return
+    end
+    for t = 0, INV_TAB_COUNT do
+        local gbox = group:GetChild(invtree.fixed_name(t))
+        if gbox ~= nil and gbox:IsVisible() == 1 then
+            gbox:ShowWindow(0)
+        end
+    end
+    for _, name in ipairs(invtree.SHOW) do
+        local ctrl = group:GetChild(name)
+        if ctrl ~= nil and ctrl:IsVisible() == 1 then
+            ctrl:ShowWindow(0)
+        end
+    end
+    for _, name in ipairs(invtree.COND) do
+        local ctrl = group:GetChild(name)
+        if ctrl ~= nil and ctrl:IsVisible() == 1 then
+            ctrl:ShowWindow(0)
+        end
+    end
+    -- 넘침 탭 버튼(넘침이 있을 때만 게임이 보여 준다): 보였던 것만 기억했다가 나갈 때 되돌린다
+    local over = group:GetChild("invNamedTab" .. INV_TAB_COUNT)
+    if over ~= nil and over:IsVisible() == 1 then
+        over:ShowWindow(0)
+        group:SetUserValue("NX_TREE_OVER", 1)
+    end
+end
+
+-- 가방 보기로 되돌린다: 지금 고른 가방의 상자 · 탭 줄을 다시 보이고 나머지는 게임 함수에 맡긴다
+function invtree.show_game(inventory)
+    local group = invtree.group(inventory)
+    if group == nil then
+        return
+    end
+    for _, name in ipairs(invtree.SHOW) do
+        local ctrl = group:GetChild(name)
+        if ctrl ~= nil then
+            ctrl:ShowWindow(1)
+        end
+    end
+    if group:GetUserIValue("NX_TREE_OVER") == 1 then
+        group:SetUserValue("NX_TREE_OVER", 0)
+        local over = group:GetChild("invNamedTab" .. INV_TAB_COUNT)
+        if over ~= nil then
+            over:ShowWindow(1)
+        end
+    end
+    local t = 0
+    local tab = group:GetChild("inventype_Tab")
+    if tab ~= nil then
+        AUTO_CAST(tab)
+        t = tab:GetSelectItemIndex()
+        if t == nil or t < 0 or t > INV_TAB_COUNT then
+            t = 0
+        end
+    end
+    local gbox = group:GetChild(invtree.fixed_name(t))
+    if gbox ~= nil then
+        gbox:ShowWindow(1)
+    end
+    if type(_G["INV_FIXED_APPLY_TAB_NAMES"]) == "function" then
+        INV_FIXED_APPLY_TAB_NAMES(inventory)
+    end
+    if type(_G["INV_FIXED_UPDATE_TAB_COUNT"]) == "function" then
+        INV_FIXED_UPDATE_TAB_COUNT(inventory)
+    end
+end
+
+-- 제목 줄의 보기 전환 버튼. 글자는 "누르면 바뀔 보기" 다
+function invtree.button(inventory, st)
+    local btn = inventory:CreateOrGetControl("button", "nx_tree_toggle", 422, 8, 86, 28)
+    AUTO_CAST(btn)
+    if btn:GetUserIValue("NX_INIT") ~= 1 then
+        btn:SetUserValue("NX_INIT", 1)
+        btn:SetSkinName("stf0_btn_legacy_blue")
+        btn:SetClickSound("button_click_big")
+        btn:SetEventScript(ui.LBUTTONUP, "Inventory_plus_invtree_TOGGLE")
+    end
+    local tree_now = (st.on == true and st.temp_off ~= true)
+    btn:SetText("{#FFF3DE}{s14}{b}" ..
+                    (tree_now and Indun_panel_entry_t("가방 보기", "バッグ表示", "Bag view") or
+                        Indun_panel_entry_t("분류 보기", "分類表示", "Category view")))
+    btn:SetTextTooltip(Indun_panel_entry_t(
+        "{ol}[Nexus Addons] 가방 보기 ⇄ 분류 보기{nl}분류 보기: 옛 인벤처럼 종류별 탭 + 분류로 모아 봅니다{nl}Alt + 좌클릭 = 즐겨찾기 넣기 / 빼기{nl}자리 옮기기 · 정리 · 우선 보관은 가방 보기에서 합니다",
+        "{ol}[Nexus Addons] バッグ表示 ⇄ 分類表示{nl}分類表示: 旧インベントリのように種類別タブ + 分類で表示{nl}Alt + 左クリック = お気に入り 登録 / 解除{nl}並べ替え・整理・優先保管はバッグ表示で行います",
+        "{ol}[Nexus Addons] Bag view ⇄ Category view{nl}Category view: the old tabs and categories{nl}Alt + left click = add / remove a favorite{nl}Moving, sorting and bag priority are done in the bag view"))
+    btn:ShowWindow((invtree.supported() and invtree.enabled()) and 1 or 0)
+    Inventory_plus_invtree_title()
+end
+
+-- 제목 줄의 nexus 버튼들을 겹치지 않게 다시 놓는다(nexus 의 g.inv_title_layout — 보이는 것만 왼쪽부터 채운다)
+function Inventory_plus_invtree_title()
+    pcall(g.inv_title_layout)
+end
+
+-- 분류 보기 상자 · 세로 탭 · 스크롤 상자를 만들거나 찾아 크기를 맞춘다(자리 · 크기는 게임의 크기 본 invFixedGboxTpl 을 따른다)
+function invtree.build(inventory, st)
+    local group = invtree.group(inventory)
+    local tpl = group and group:GetChild("invFixedGboxTpl") or nil
+    if tpl == nil then
+        error("invFixedGboxTpl 없음")
+    end
+    local tx, ty, w, h = tpl:GetX(), tpl:GetY(), tpl:GetWidth(), tpl:GetHeight()
+    if w < 300 or h < 300 then
+        error("invFixedGboxTpl 크기 이상 " .. tostring(w) .. "x" .. tostring(h))
+    end
+    -- 자리 값이 말이 안 되면 xml 의 값(여백 8, 110)을 쓴다
+    if tx < 0 or tx > 60 then
+        tx = 8
+    end
+    if ty < 60 or ty > 300 then
+        ty = 110
+    end
+    -- 위로 당기기(주인 2026-12-15 "제목줄하고 실제 내용 나오는데하고 좀 거리가 있는데 … 위로 댕기면"): 분류 보기는 숨긴 가방 탭 줄 ·
+    -- "n번 가방" 줄 자리(y 0~108)도 쓴다 — 안내 줄 y 4, 세로 탭 · 스크롤 상자 y TOP ~ 크기 본 아래 끝(아래 끝은 그대로, 늘어난 만큼 상자가 크다).
+    -- 그 자리를 가로지르던 게임 바탕 inventoryitemGbox(8,108 · bgld_material_inset)는 SHOW 목록으로 숨기고(가방 보기에서 다시 보인다)
+    -- 같은 바탕 스킨을 스크롤 상자에 준다 — 바탕의 위 테두리가 칸을 가로지르던 §T-8 의 검은 줄이 다시 생기지 않게
+    local bottom = ty + h
+    ty = math.min(ty, invtree.TOP)
+    h = bottom - ty
+    -- 첫 판(8ff63ef6)의 바깥 상자가 남아 있으면 숨긴다(같은 실행에서 판을 바꿔 끼운 경우뿐이다)
+    local old = group:GetChild("nx_tree_gbox")
+    if old ~= nil and old:IsVisible() == 1 then
+        old:ShowWindow(0)
+    end
+    local bx, bw = tx + 44, w - 44
+    local body = group:CreateOrGetControl("groupbox", "nx_tree_body", bx, ty, bw, h)
+    AUTO_CAST(body)
+    if body:GetUserIValue("NX_INIT") ~= 1 then
+        -- 자식을 만들기 전에 한 번만(게임의 invFixedGbox_* 와 같은 설정 · 같은 순서)
+        body:SetUserValue("NX_INIT", 1)
+        body:SetSkinName("bgld_material_inset") -- 숨긴 게임 바탕(inventoryitemGbox)과 같은 스킨
+        -- 🔑 게임은 false 지만(칸이 상자를 꽉 채운다) 분류 보기에는 칸이 없는 빈 곳(묶음 사이 여백 · 머리글 줄 · 마지막 줄 아래)이 있다.
+        --    false 면 그 빈 곳의 휠이 상자에 닿지 않아 안 굴렀다(인게임 2026-12-15). true = 빈 곳의 휠을 상자가 직접 받는다
+        --    (채팅 상자 chatframe.lua:161 과 같다). 휠 스크립트는 상자에 걸지 않는다 — 걸면 게임 처리와 두 번 구른다
+        body:EnableHittestGroupBox(true)
+        body:EnableScrollBar(1)
+        body:SetScrollBarSkinName("tos_renewal_vscroll")
+        body:SetEventScript(ui.DROP, "Inventory_plus_invtree_ON_DROP")
+    end
+    if body:GetWidth() ~= bw or body:GetHeight() ~= h then
+        body:Resize(bw, h)
+    end
+    if body:GetX() ~= bx or body:GetY() ~= ty then
+        body:SetOffset(bx, ty)
+    end
+    -- 탭 그림은 원본 크기 그대로(38x61 — baseskinset.xml inventory_* imgrect, SetImage 가 되돌리는 크기와 같다).
+    -- 첫 판은 40 x (pitch - 2) = 40x50 으로 눌러 그려 세로가 원본의 78% 였다(주인 "위아래로 찌그러져")
+    -- 간격 = 마지막 탭 아래 끝이 상자 아래 4px 안에 들어오는 최대(64 까지) — 1080 기준 h 861(위로 당긴 뒤) → 64(탭 사이 3px, 12탭 = 765px).
+    -- 상자가 더 낮으면 간격이 61 보다 작아져 아래 탭이 위 탭의 아래 끝을 덮는다(옛 인벤 · 팀 창고 탭처럼 겹침, 그림은 안 누른다)
+    local tab_w, tab_h = invtree.TAB_W, invtree.TAB_H
+    local n = #invtree.TABS
+    local pitch = math.max(30, math.min(64, math.floor((h - 8 - tab_h) / (n - 1))))
+    local tab_x = tx + 2 + math.floor((40 - tab_w) / 2)
+    for i, def in ipairs(invtree.TABS) do
+        local name = "nx_tree_tab_" .. def[1]
+        local y = ty + 4 + (i - 1) * pitch
+        local pic = group:CreateOrGetControl("picture", name, tab_x, y, tab_w, tab_h)
+        AUTO_CAST(pic)
+        if pic:GetUserIValue("NX_INIT") ~= 1 then
+            pic:SetUserValue("NX_INIT", 1)
+            pic:SetEnableStretch(1)
+            pic:EnableHitTest(1)
+            pic:SetClickSound("inven_arrange")
+            pic:SetEventScript(ui.LBUTTONDOWN, "Inventory_plus_invtree_TAB")
+            pic:SetEventScriptArgString(ui.LBUTTONDOWN, def[1])
+            pic:SetEventScript(ui.DROP, "Inventory_plus_invtree_ON_DROP")
+            pic:SetEventScript(ui.MOUSEWHEEL, "Inventory_plus_invtree_WHEEL")
+            if def[1] == "Fav" then
+                -- 탭 그림이 왼쪽으로 치우쳐 있어 가운데(8)보다 +3(팀 창고 즐겨찾기 탭과 같은 보정, nexus Another_warehouse_tab_change)
+                local star = pic:CreateOrGetControl("richtext", "nx_star", 11, math.floor((tab_h - 22) / 2), 22, 22)
+                AUTO_CAST(star)
+                star:EnableHitTest(0)
+                star:SetText("{img star_mark 22 22}")
+            end
+        end
+        -- 툴팁은 언어가 바뀌면 다시(nexus 의 g.lang = 클라 언어라 실제로는 처음 한 번)
+        local lang = tostring(g.lang)
+        if pic:GetUserValue("NX_LANG") ~= lang then
+            pic:SetUserValue("NX_LANG", lang)
+            pic:SetTextTooltip("{@st59}" .. Indun_panel_entry_t(def[3], def[4], def[5]))
+        end
+        local sel = (st.tab == def[1]) and "1" or "0"
+        if pic:GetUserValue("NX_SEL") ~= sel then
+            pic:SetUserValue("NX_SEL", sel)
+            pic:SetImage(def[2] .. (sel == "1" and "_clicked" or ""))
+            pic:Resize(tab_w, tab_h) -- SetImage 가 크기를 원본으로 되돌린다(같은 값이지만 그림이 다른 크기여도 맞춘다)
+            pic:SetOffset(tab_x, y)
+        elseif pic:GetY() ~= y or pic:GetX() ~= tab_x then
+            pic:SetOffset(tab_x, y)
+        end
+    end
+    -- 안내 줄: 상자 바로 위(제목 줄 바로 아래)
+    local info_y = math.max(0, ty - 26)
+    local info = group:CreateOrGetControl("richtext", "nx_tree_info", tx + 8, info_y, w - 20, 22)
+    AUTO_CAST(info)
+    if info:GetUserIValue("NX_INIT") ~= 1 then
+        info:SetUserValue("NX_INIT", 1)
+        info:EnableHitTest(0)
+    end
+    if info:GetY() ~= info_y then
+        info:SetOffset(tx + 8, info_y)
+    end
+    st.geo = string.format("tpl %d,%d %dx%d -> %d,%d %dx%d 탭 간격 %d", tpl:GetX(), tpl:GetY(), tpl:GetWidth(),
+        tpl:GetHeight(), tx, ty, w, h, pitch)
+    return body, info
+end
+
+-- 분류 보기의 컨트롤(스크롤 상자 · 세로 탭 · 안내 줄)을 한꺼번에 보이거나 숨긴다
+function invtree.show_own(inventory, on)
+    local group = invtree.group(inventory)
+    if group == nil then
+        return
+    end
+    local names = {"nx_tree_body", "nx_tree_info"}
+    for _, def in ipairs(invtree.TABS) do
+        names[#names + 1] = "nx_tree_tab_" .. def[1]
+    end
+    for _, name in ipairs(names) do
+        local ctrl = group:GetChild(name)
+        if ctrl ~= nil and ctrl:IsVisible() ~= on then
+            ctrl:ShowWindow(on)
+        end
+    end
+end
+
+-- 아이템 → 옛 분류 줄(종류마다 한 번만 묻는다). 분류는 아이템 종류(ClassID)로 정해진다
+function invtree.row_of(ng, clsid, obj)
+    local cat = g.invtree_cat
+    if cat == nil then
+        cat = {}
+        g.invtree_cat = cat
+    end
+    local row = cat[clsid]
+    if row == nil then
+        row = ng.item_old_category(obj)
+        cat[clsid] = row
+    end
+    return row
+end
+
+function invtree.fav_key(clsid, guid, cls)
+    if cls ~= nil and TryGetProp(cls, "ItemType", "None") == "Equip" then
+        return "g" .. tostring(guid)
+    end
+    return "c" .. tostring(clsid)
+end
+
+-- 지금 탭에 보일 아이템을 분류(슬롯셋)별로 모은다. 돌려주는 것: 슬롯셋 목록(표시 순서), 아이템 수
+function invtree.collect(inventory, st)
+    local ng = invtree.nexus()
+    if ng == nil then
+        error("g.item_old_category 없음 (nexus)")
+    end
+    -- 분류 제목을 지금 언어로(언어가 바뀌었을 때만 nexus 가 줄 표의 제목을 바꾼다 — 분류 캐시 g.invtree_cat 은 같은 줄 표를 쥐고 있다)
+    if type(ng.old_inv_rows) == "function" then
+        ng.old_inv_rows()
+    end
+    local tab_key = st.tab
+    local cap = inventory:GetUserValue("SEARCH_CAP")
+    if cap == nil or cap == "None" then
+        cap = ""
+    end
+    cap = string.lower(cap)
+    local keywords = nil
+    if cap ~= "" and Inventory_plus_opt("icor_search") then
+        keywords = {}
+        for word in string.gmatch(cap, "%S+") do
+            keywords[#keywords + 1] = word
+        end
+        if #keywords == 0 then
+            keywords = nil
+        end
+    end
+    local hidden_fn = _G["INV_IS_HIDDEN_ITEM"]
+    local sets, order, total = {}, {}, 0
+    local fav = st.fav
+    -- 새 아이템(세로 탭의 N 배지): 게임의 새 아이템 깃발 inv_item.isNew 를 그대로 쓴다(새 inventory.lua 의 가방 탭 배지
+    -- _INV_TAB_NEW_COUNTS 406 · 칸의 NEW 띠 _INV_FIXED_SET_SLOT_BADGE 1586 와 같은 판정). 게임은 가방 보기 칸에 마우스를 올려
+    -- 툴팁이 뜨면 그 아이템의 깃발을 끈다(INV_ON_NEW_ITEM_TOOLTIP 1654 — 고정 칸만). 배지는 그 위에 "탭을 열어 봤다" 를 탭마다 따로 기억한다:
+    -- 새 아이템이 들어가는 탭(모두 보기 · 자기 탭 · 즐겨찾기) 가운데 지금 보는 탭만 이번에 본 것(st.new_view)으로 적고, 배지는
+    -- **인벤을 닫을 때까지 그대로** 둔다(주인 2026-12-15 "닫기 전까지는 n 안없어지게"). 다음에 열 때 invtree.new_commit 이
+    -- new_view 를 st.new_seen(= {guid = {탭 키 = true}}, 배지를 끈 기억)으로 넘긴다. new_seen 은 아직 새것인 아이템만 남긴다
+    local seen_old, seen, badge, n_new = st.new_seen or {}, {}, {}, 0
+    local view = st.new_view or {}
+    local inv_list = session.GetInvItemList()
+    local guid_list = inv_list:GetGuidList()
+    for i = 0, guid_list:Count() - 1 do
+        local inv_item = inv_list:GetItemByGuid(guid_list:Get(i))
+        if inv_item ~= nil and inv_item.count > 0 then
+            local obj = GetIES(inv_item:GetObject())
+            if obj ~= nil and (type(hidden_fn) ~= "function" or hidden_fn(obj) == false) then
+                local clsid = inv_item.type
+                local guid = inv_item:GetIESID()
+                local row = invtree.row_of(ng, clsid, obj)
+                local is_fav = (fav["c" .. tostring(clsid)] ~= nil) or (fav["g" .. tostring(guid)] ~= nil)
+                local row_tab = row.InvenTabName
+                if row_tab == "Unused" then
+                    row_tab = "Etc"
+                end
+                local show = (tab_key == "All") or (tab_key == "Fav" and is_fav) or (tab_key == row_tab)
+                local rec = inv_plus_rec(clsid)
+                if show and cap ~= "" then
+                    show = (rec.name ~= nil and string.find(rec.name, cap, 1, true) ~= nil) or
+                               (keywords ~= nil and inv_plus_extra_match(guid, rec, keywords))
+                end
+                if show and is_fav and tab_key == "All" then
+                    -- "모두 보기" 맨 위의 즐겨찾기 묶음(자기 분류에도 그대로 한 번 더 나온다 — 팀 창고 AWH 와 같은 방식)
+                    local fset = sets["sset_NX_Fav"]
+                    if fset == nil then
+                        local caption = Indun_panel_entry_t("즐겨찾기", "お気に入り", "Favorites")
+                        fset = {
+                            row = {
+                                ClassID = 0,
+                                TreeGroup = "NX_Fav",
+                                TreeGroupCaption = caption,
+                                TreeSSetTitle = caption,
+                                slotset = "sset_NX_Fav"
+                            },
+                            items = {},
+                            n = 0,
+                            copy = true
+                        }
+                        sets["sset_NX_Fav"] = fset
+                        order[#order + 1] = fset
+                    end
+                    fset.n = fset.n + 1
+                    fset.items[fset.n] = {
+                        inv = inv_item,
+                        obj = obj,
+                        guid = guid,
+                        clsid = clsid,
+                        fav = true,
+                        ord = row.ClassID,
+                        name = rec.name or "",
+                        idx = inv_item.invIndex
+                    }
+                end
+                if show then
+                    local set = sets[row.slotset]
+                    if set == nil then
+                        set = {
+                            row = row,
+                            items = {},
+                            n = 0
+                        }
+                        sets[row.slotset] = set
+                        order[#order + 1] = set
+                    elseif row.ClassID < set.row.ClassID then
+                        set.row = row -- 여러 분류가 한 슬롯셋을 같이 쓸 때 대표는 표의 앞줄
+                    end
+                    set.n = set.n + 1
+                    set.items[set.n] = {
+                        inv = inv_item,
+                        obj = obj,
+                        guid = guid,
+                        clsid = clsid,
+                        fav = is_fav,
+                        ord = row.ClassID,
+                        name = rec.name or "",
+                        idx = inv_item.invIndex
+                    }
+                    total = total + 1
+                end
+                if inv_item.isNew == true then
+                    n_new = n_new + 1
+                    local was = seen_old[guid]
+                    seen[guid] = was
+                    for k = 1, 3 do
+                        local tk = (k == 1 and "All") or (k == 2 and row_tab) or (is_fav and "Fav" or nil)
+                        if tk ~= nil and (was == nil or was[tk] ~= true) then
+                            badge[tk] = true
+                            if tk == tab_key and show then
+                                view[guid] = view[guid] or {}
+                                view[guid][tk] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    st.new_seen = seen
+    st.new_view = view
+    st.new_badge = badge
+    st.new_n = n_new
+    table.sort(order, function(a, b)
+        return a.row.ClassID < b.row.ClassID
+    end)
+    for _, set in ipairs(order) do
+        -- 분류 안: 표의 줄 순서(주 무기 안에서 검 · 창 …) → 이름 → 가방 칸 번호
+        table.sort(set.items, function(a, b)
+            if a.ord ~= b.ord then
+                return a.ord < b.ord
+            end
+            if a.name ~= b.name then
+                return a.name < b.name
+            end
+            return a.idx < b.idx
+        end)
+    end
+    -- 개수 합침(Inventory_plus_merge_set): 등록한 종류는 묶음마다 맨 앞 한 칸만 남긴다(나머지는 칸을 만들지 않는다 — 빈칸도 안 남는다).
+    -- 남긴 칸은 진짜 아이템 하나라 우클릭 · 끌기가 그 아이템에 그대로 된다. 다 쓰면 다음 것이 맨 앞이 된다.
+    -- x총개수는 invtree.post → inv_plus_dup 이 붙인다
+    local im_set = Inventory_plus_merge_set()
+    if im_set ~= nil then
+        for _, set in ipairs(order) do
+            local kept, n, first = {}, 0, {}
+            for i = 1, set.n do
+                local it = set.items[i]
+                if not im_set[it.clsid] or not first[it.clsid] then
+                    first[it.clsid] = true
+                    n = n + 1
+                    kept[n] = it
+                elseif not set.copy then
+                    total = total - 1
+                end
+            end
+            set.items, set.n = kept, n
+        end
+    end
+    return order, total
+end
+
+function invtree.clear_slot(slot)
+    -- 개수 합침이 흐렸던 칸(분류 보기는 합친 칸을 그리지 않지만, 켜고 끄는 사이에 남았을 수 있다)
+    if string.sub(slot:GetUserValue("NX_INV_DUP"), 1, 1) == "D" then
+        slot:SetAlpha(100)
+        slot:SetUserValue("INV_SLOT_ALPHA", 100)
+        slot:SetUserValue("NX_INV_DUP", "N")
+    end
+    slot:ClearIcon()
+    slot:SetText("", "count", ui.RIGHT, ui.BOTTOM, -2, 1)
+    slot:RemoveAllChild()
+    slot:SetSkinName("invenslot")
+    slot:SetFrontImage("None")
+    slot:SetHeaderImage("None")
+    slot:Select(0)
+    slot:SetEventScript(ui.RBUTTONDOWN, "None")
+    slot:SetEventScript(ui.RBUTTONDBLCLICK, "None")
+    slot:SetEventScript(ui.LBUTTONDOWN, "None")
+end
+
+-- 개수 글자: 게임 비고정 칸 분기(SET_SLOT_ITEM_TEXT_USE_INVCOUNT, lib_slot.lua:630)는 {s15} · 10만부터 {s14} 로 오른쪽 아래에 쓴다.
+-- 12열 칸(46)에는 5자리 이상이 칸 폭을 넘을 수 있어(추정 — 글자 폭을 잴 수 없다) 1만부터 한 단계씩 줄여 같은 함수 · 같은 자리에 다시 쓴다.
+-- 기간제(오른쪽 위) · 젬 레벨(LV.) 글자는 게임 그대로 둔다
+function invtree.fit_count(slot, it)
+    local cnt = it.inv.count
+    if cnt == nil or cnt < 10000 or slot:GetWidth() >= 56 then
+        return
+    end
+    local obj = it.obj
+    if TryGetProp(obj, "MaxStack", 1) <= 1 or IS_ENCHANT_JEWELL_ITEM(obj) == true or GET_ITEM_EXPIRE_TIME(obj) ~= "None" then
+        return
+    end
+    SET_SLOT_COUNT_TEXT(slot, cnt, cnt >= 100000 and "{s12}{ol}{b}" or "{s13}{ol}{b}")
+end
+
+-- 칸 하나를 게임 함수로 채운다. 그 뒤 놓기(DROP)와 좌클릭만 우리 것으로 바꾼다
+function invtree.fill_slot(inventory, slot, it)
+    invtree.clear_slot(slot)
+    slot:ShowWindow(1)
+    UPDATE_INVENTORY_SLOT(slot, it.inv, it.obj)
+    INV_ICON_SETINFO(inventory, slot, it.inv, nil, nil, nil)
+    invtree.fit_count(slot, it)
+    -- 🔴 UPDATE_INVENTORY_SLOT(INIT_INVEN_SLOT)이 건 INVENTORY_ON_DROP 을 덮는다(위 머리말의 안전장치 ①)
+    slot:SetEventScript(ui.DROP, "Inventory_plus_invtree_ON_DROP")
+    slot:SetEventScript(ui.LBUTTONDOWN, "Inventory_plus_invtree_LBTN")
+    slot:SetEventScriptArgNumber(ui.LBUTTONDOWN, it.idx)
+    if it.fav then
+        local star = slot:CreateOrGetControl("richtext", "nx_fav", 1, 1, 16, 16)
+        AUTO_CAST(star)
+        star:EnableHitTest(0)
+        star:SetText("{img star_mark 15 15}")
+    end
+    if it.inv.isNew == true then
+        invtree.new_label(inventory, slot, it.fav)
+    end
+end
+
+-- 새 아이템 칸의 NEW 띠 — 게임 가방 칸과 같은 모양(_INV_FIXED_SET_SLOT_BADGE: 2,2 · 31x15 · fullwhite 바탕에 INV_SLOT_BADGE_NEW_TONE,
+-- 글자는 invSlotStateTemplate 복사). 즐겨찾기 별(1,1)과 겹치지 않게 별이 있으면 한 줄 아래. 지우기는 clear_slot 의 RemoveAllChild
+-- (칸 기억에 isNew 가 들어 있어 깃발이 꺼지면 다음 갱신에 칸을 다시 채운다)
+function invtree.new_label(inventory, slot, fav)
+    slot:SetHeaderImage("None") -- 게임 비고정 칸 분기가 붙인 옛 'n' 머리 그림(inventory.lua:4713) 대신
+    local x, y = 2, fav and 18 or 2
+    local text = inventory:GetUserConfig("INV_SLOT_BADGE_NEW")
+    if text == nil or text == "" or text == "None" then
+        text = "NEW"
+    end
+    local tone = inventory:GetUserConfig("INV_SLOT_BADGE_NEW_TONE")
+    if tone == nil or tone == "" or tone == "None" then
+        tone = "FF510C10"
+    end
+    local bg = slot:CreateOrGetControl("picture", "nx_new_bg", x, y, 31, 15)
+    AUTO_CAST(bg)
+    bg:SetImage("fullwhite")
+    bg:SetEnableStretch(1)
+    bg:SetColorTone(tone)
+    bg:EnableHitTest(0)
+    local label = slot:CreateOrGetControl("richtext", "nx_new", x, y, 31, 15)
+    AUTO_CAST(label)
+    local tpl = inventory:GetChild("invSlotStateTemplate")
+    if tpl ~= nil then
+        label:CloneFrom(tpl)
+        label:SetOffset(x, y)
+        label:Resize(31, 15)
+        label:SetTextByKey("state", text)
+    else
+        label:SetText("{s12}{b}{#FFF3DE}" .. text)
+    end
+    label:EnableHitTest(0)
+    label:ShowWindow(1)
+end
+
+-- 세로 탭 오른쪽 위의 N 배지(빨간 원 + 노란 N). 원 = 게임 가방 탭 배지와 같은 그림(inventory.xml INV_TAB_NEW_DOT = epi_guide_red_dot),
+-- 글자 = 게임의 invTabNewCountTemplate 복사(가운데 맞춤 · 히트테스트 꺼짐). 둘 다 히트테스트를 꺼 탭 클릭 · 휠 · 놓기를 가리지 않는다
+function invtree.tab_badge(inventory, pic, on)
+    local dot = pic:GetChild("nx_new_dot")
+    local label = pic:GetChild("nx_new_n")
+    if not on then
+        if dot ~= nil and dot:IsVisible() == 1 then
+            dot:ShowWindow(0)
+        end
+        if label ~= nil and label:IsVisible() == 1 then
+            label:ShowWindow(0)
+        end
+        return
+    end
+    local size = 18
+    local x = pic:GetWidth() - size - 1
+    if dot == nil then
+        local img = inventory:GetUserConfig("INV_TAB_NEW_DOT")
+        if img == nil or img == "" or img == "None" then
+            img = "epi_guide_red_dot"
+        end
+        dot = pic:CreateOrGetControl("picture", "nx_new_dot", x, 1, size, size)
+        AUTO_CAST(dot)
+        dot:SetImage(img)
+        dot:SetEnableStretch(1)
+        dot:EnableHitTest(0)
+    end
+    if label == nil then
+        label = pic:CreateOrGetControl("richtext", "nx_new_n", x, 1, size, size)
+        AUTO_CAST(label)
+        local tpl = inventory:GetChild("invTabNewCountTemplate")
+        if tpl ~= nil then
+            label:CloneFrom(tpl)
+            label:Resize(size, size)
+            label:SetTextByKey("count", "{s12}{#FFE400}N{/}{/}")
+        else
+            -- 본이 없으면 글자 크기대로 두고 원 가운데쯤에 놓는다
+            label:SetText("{ol}{s12}{b}{#FFE400}N")
+            label:SetUserValue("NX_DX", 5)
+        end
+        label:EnableHitTest(0)
+    end
+    if dot:GetX() ~= x then
+        dot:SetOffset(x, 1)
+    end
+    local lx = x + label:GetUserIValue("NX_DX")
+    if label:GetX() ~= lx then
+        label:SetOffset(lx, 1)
+    end
+    if dot:IsVisible() ~= 1 then
+        dot:ShowWindow(1)
+    end
+    if label:IsVisible() ~= 1 then
+        label:ShowWindow(1)
+    end
+end
+
+-- 인벤을 다시 열 때(Inventory_plus_invtree_open): 지난번 열려 있던 동안 본 탭(collect 의 st.new_view)을 배지를 끈 기억(st.new_seen)으로 넘긴다.
+-- 닫기 훅을 따로 걸지 않으려고 "닫을 때" 대신 "다음에 열 때" 넘긴다 — 닫혀 있는 동안은 배지가 안 보이므로 화면에서는 같다
+function invtree.new_commit(st)
+    local view = st.new_view
+    st.new_view = nil
+    if view == nil then
+        return
+    end
+    local seen = st.new_seen or {}
+    for guid, tabs in pairs(view) do
+        local t = seen[guid] or {}
+        seen[guid] = t
+        for k in pairs(tabs) do
+            t[k] = true
+        end
+    end
+    st.new_seen = seen
+end
+
+-- 보고 있는 탭을 다시 누름(주인 2026-12-15 "그 메뉴 한번 더 누르면 신규 아이템쪽으로 이동"): 이 탭의 새 아이템(isNew) 칸을
+-- 그리는 순서대로 하나씩 돈다(마지막 다음은 처음). 고른 칸의 큰 묶음 · 분류가 접혀 있으면 편다.
+-- "모두 보기" 맨 위의 즐겨찾기 묶음(복사본)은 건너뛴다 — 같은 아이템을 자기 분류에서 한 번만 들른다
+function invtree.jump_pick(st, order)
+    local list = {}
+    for _, set in ipairs(order) do
+        if not set.copy then
+            for i = 1, set.n do
+                local it = set.items[i]
+                if it.inv.isNew == true then
+                    list[#list + 1] = {
+                        set = set,
+                        i = i,
+                        key = set.row.slotset .. ":" .. it.guid
+                    }
+                end
+            end
+        end
+    end
+    if #list == 0 then
+        st.jump_last = nil
+        return nil
+    end
+    local pick = list[1]
+    for k, e in ipairs(list) do
+        if e.key == st.jump_last then
+            pick = list[k + 1] or list[1]
+            break
+        end
+    end
+    st.jump_last = pick.key
+    local changed = false
+    for _, ck in ipairs({"g:" .. tostring(pick.set.row.TreeGroup), "s:" .. tostring(pick.set.row.slotset)}) do
+        if st.closed[ck] ~= nil then
+            st.closed[ck] = nil
+            changed = true
+        end
+    end
+    if changed then
+        invtree.save(st)
+    end
+    pick.n = #list
+    return pick
+end
+
+-- 이동한 칸을 잠깐 반짝인다(게임 socket_ticket.lua:106 이 인벤 칸에 쓰는 것과 같은 slot:SetBlink).
+-- 칸은 이름(슬롯셋 · 번호)으로만 기억한다 — 컨트롤을 쥐고 있지 않는다. 3초 뒤 · 다음 이동 · 탭 바꿀 때 · 인벤 열 때 끈다
+function invtree.blink(inventory, st, ss_name, idx)
+    invtree.unblink(st)
+    local group = invtree.group(inventory)
+    local body = group and group:GetChild("nx_tree_body") or nil
+    local ss = body and body:GetChild(ss_name) or nil
+    if ss == nil then
+        return
+    end
+    AUTO_CAST(ss)
+    local slot = ss:GetSlotByIndex(idx)
+    if slot == nil then
+        return
+    end
+    slot:SetBlink(60000, 2.0, "FFFFFF00", 1)
+    st.blink = {
+        ss = ss_name,
+        i = idx
+    }
+    inventory:RunUpdateScript("Inventory_plus_invtree_unblink", 3.0)
+end
+
+function invtree.unblink(st)
+    local b = st.blink
+    st.blink = nil
+    if b == nil then
+        return
+    end
+    local inventory = ui.GetFrame("inventory")
+    local group = inventory and invtree.group(inventory) or nil
+    local body = group and group:GetChild("nx_tree_body") or nil
+    local ss = body and body:GetChild(b.ss) or nil
+    if ss == nil then
+        return
+    end
+    AUTO_CAST(ss)
+    local slot = ss:GetSlotByIndex(b.i)
+    if slot ~= nil and slot:IsBlinking() == 1 then
+        slot:ReleaseBlink()
+    end
+end
+
+function Inventory_plus_invtree_unblink(frame)
+    local ok, err = pcall(invtree.unblink, invtree.state())
+    if not ok then
+        invtree.log("inv tree 반짝임 끄기 에러: %s", tostring(err))
+    end
+    return 0
+end
+
+-- 칸 크기 · 간격 · 한 칸 걸음(칸 + 간격). 상자 폭(스크롤 막대 23 · 좌우 여백 16 을 뺀 것)을 COLS 로 나눈다.
+-- 1080 의 상자 620 → 12열이면 칸 46 · 간격 2 · 걸음 48(10열 때는 56 · 2 · 58). 묶음 높이 · 새 아이템 이동 줄 y · 휠 한 칸이 이 걸음을 쓴다
+function invtree.cell(body)
+    local avail = body:GetWidth() - 23 - 16
+    local spc = invtree.SPC
+    local slot_size = math.max(40, math.min(60, math.floor(avail / invtree.COLS) - spc))
+    return slot_size, spc, slot_size + spc
+end
+
+function invtree.slotset(body, name, slot_size, spc)
+    local ss = body:CreateOrGetControl("slotset", name, 0, 0, 0, 0)
+    AUTO_CAST(ss)
+    if ss:GetUserIValue("NX_INIT") ~= 1 then
+        ss:SetUserValue("NX_INIT", 1)
+        ss:EnablePop(1)
+        ss:EnableDrag(1)
+        ss:EnableDrop(1)
+        ss:SetMaxSelectionCount(999)
+        ss:SetSlotSize(slot_size, slot_size)
+        ss:SetColRow(invtree.COLS, 1)
+        ss:SetSpc(spc, spc)
+        ss:SetSkinName("invenslot")
+        ss:EnableSelection(0)
+        ss:CreateSlots()
+    end
+    return ss
+end
+
+-- h = 머리글 높이. 🔴 글자 크기보다 작게 잡지 않는다: {s18} 큰 묶음 머리글을 {s15} 분류 머리글과 같은 22 로 고정(EnableResizeByText(0))했더니
+--    큰 묶음 머리글만 **글자도 휠도 없는 빈 줄**로 남았다(인게임 2026-12-15 스크린샷, 프리미엄 → 장비 사이). 크기 고정 richtext 는 높이에
+--    안 들어가는 줄을 안 그리는 것으로 본다(추정 — 22 에 들어가는 {s15} 는 보였다). 높이는 글자 크기 + 외곽선에 여유를 둔다
+function invtree.head(st, body, name, key, text, x, y, h)
+    local head = body:CreateOrGetControl("richtext", name, x, y, 300, h)
+    AUTO_CAST(head)
+    if head:GetUserIValue("NX_INIT2") ~= 1 then
+        head:SetUserValue("NX_INIT2", 1)
+        head:EnableHitTest(1)
+        head:SetEventScript(ui.LBUTTONUP, "Inventory_plus_invtree_HEAD")
+        head:SetEventScriptArgString(ui.LBUTTONUP, key)
+        -- 🔑 머리글은 클릭(접기)을 받아야 해서 히트테스트가 켜져 있고, 그러면 **휠도 머리글이 먹는다**(스크롤 상자로 안 넘어간다,
+        --    인게임 2026-12-15). → 머리글이 받은 휠로 스크롤 상자를 직접 굴린다. 줄 전체(글자 오른쪽 여백까지)가 받도록 폭을 고정한다
+        head:SetEventScript(ui.MOUSEWHEEL, "Inventory_plus_invtree_WHEEL")
+        head:EnableResizeByText(0)
+        st.heads[name] = nil
+    end
+    local w = math.max(100, body:GetWidth() - 30 - x)
+    if head:GetWidth() ~= w or head:GetHeight() ~= h then
+        head:Resize(w, h)
+    end
+    if st.heads[name] ~= text then
+        st.heads[name] = text
+        head:SetText(text)
+    end
+    head:SetOffset(x, y)
+    head:ShowWindow(1)
+end
+
+-- 휠을 먹는 컨트롤(머리글 · 세로 탭 · 빈 탭 안내)이 받은 휠로 스크롤 상자를 굴린다. wheel > 0 = 위로
+function Inventory_plus_invtree_WHEEL(frame, ctrl, arg_str, wheel)
+    local inventory = ui.GetFrame("inventory")
+    local group = inventory and invtree.group(inventory) or nil
+    local body = group and group:GetChild("nx_tree_body") or nil
+    wheel = tonumber(wheel) or 0
+    if body == nil or wheel == 0 then
+        return
+    end
+    AUTO_CAST(body)
+    local cur = body:GetScrollCurPos()
+    local max = body:GetScrollBarMaxPos()
+    local _, _, pitch = invtree.cell(body)
+    local step = 2 * pitch -- 칸 두 줄(10열 58 때 116 → 12열 48 이면 96)
+    local pos = cur + (wheel > 0 and -step or step)
+    if max ~= nil and pos > max then
+        pos = max
+    end
+    if pos < 0 then
+        pos = 0
+    end
+    if pos ~= cur then
+        body:SetScrollPos(pos)
+    end
+end
+
+-- 슬롯셋 하나: 달라진 칸만 다시 채우고, 남는 칸은 비운다(마지막 줄의 빈 칸은 보이고 그 아래 줄은 숨긴다)
+function invtree.fill_set(inventory, st, ss, name, set, force, post_slots)
+    local n = set.n
+    local have = ss:GetSlotCount()
+    while have < n do
+        ss:ExpandRow(true)
+        local now = ss:GetSlotCount()
+        if now <= have then
+            error("슬롯셋을 늘리지 못함 " .. name .. " " .. tostring(have) .. "/" .. tostring(n))
+        end
+        have = now
+    end
+    local sig = st.sig[name]
+    if sig == nil then
+        sig = {}
+        st.sig[name] = sig
+    end
+    local touch = st.touch
+    local n_draw = 0
+    for i = 1, n do
+        local it = set.items[i]
+        local s = it.guid .. ":" .. tostring(it.inv.count) .. ":" .. tostring(it.idx) .. (it.fav and "*" or "") ..
+                      (it.inv.isNew == true and "N" or "")
+        local slot = ss:GetSlotByIndex(i - 1)
+        if force or sig[i] ~= s or (touch ~= nil and touch[it.guid]) then
+            invtree.fill_slot(inventory, slot, it)
+            sig[i] = s
+            n_draw = n_draw + 1
+        end
+        post_slots[#post_slots + 1] = slot
+        if set.copy then
+            post_slots.copy = post_slots.copy or {}
+            post_slots.copy[#post_slots] = true
+        end
+    end
+    local shown = math.ceil(n / invtree.COLS) * invtree.COLS
+    local prev = ss:GetUserIValue("NX_FILLED")
+    if force or prev ~= n or have ~= (st.have and st.have[name]) then
+        for i = n + 1, have do
+            local slot = ss:GetSlotByIndex(i - 1)
+            if force or sig[i] ~= "" then
+                invtree.clear_slot(slot)
+                sig[i] = ""
+            end
+            slot:ShowWindow(i <= shown and 1 or 0)
+        end
+        ss:SetUserValue("NX_FILLED", n)
+        st.have = st.have or {}
+        st.have[name] = have
+    end
+    return n_draw, shown / invtree.COLS
+end
+
+-- 인벤 후처리(슬롯 개조 · 개수 합침)를 분류 보기 칸에 — 고정 칸에 쓰는 것과 같은 함수다
+function invtree.post(st, post_slots)
+    local want_deco = Inventory_plus_opt("slot_mod")
+    local do_deco = want_deco or st.deco_marked == true
+    local im_set = nil
+    im_set = Inventory_plus_merge_set()
+    local do_dup = (im_set ~= nil) or st.dup_marked == true
+    if not do_deco and not do_dup then
+        return 0
+    end
+    local n = 0
+    local seen, seen_copy, totals = {}, {}, {}
+    local copy = post_slots.copy
+    for i, slot in ipairs(post_slots) do
+        local icon = slot:GetIcon()
+        if icon ~= nil then
+            local info = icon:GetInfo()
+            local clsid = info.type
+            local rec = inv_plus_rec(clsid)
+            if do_deco and rec.deco ~= nil and inv_plus_deco(slot, icon, info, rec, want_deco) then
+                n = n + 1
+            end
+            -- 합친 종류는 collect 가 묶음마다 한 칸만 남겼다 → 그 칸에 x총개수. 즐겨찾기 묶음(사본)은 따로 세어
+            -- 자기 분류 칸과 겹치지 않게(둘 다 첫 칸으로 x총개수)
+            local s = (copy ~= nil and copy[i]) and seen_copy or seen
+            if do_dup and inv_plus_dup(slot, icon, info, clsid, im_set, s, totals, true) then
+                n = n + 1
+            end
+        end
+    end
+    st.deco_marked = want_deco or nil
+    st.dup_marked = (im_set ~= nil) or nil
+    return n
+end
+
+-- 분류 보기를 그린다(상자 만들기 → 게임 칸 숨기기 → 머리글 · 슬롯셋 쌓기 → 안 쓰는 것 숨기기)
+function invtree.draw(inventory, st, force, reason)
+    local t0 = imcTime.GetAppTimeMS()
+    st.dirty = nil
+    local body, info = invtree.build(inventory, st)
+    -- 컨트롤이 새로 만들어졌거나(창을 다시 지었다) lua 상태가 새것이면 기억한 칸 내용을 믿지 않는다
+    st.gen = st.gen or tostring(t0)
+    if body:GetUserValue("NX_GEN") ~= st.gen then
+        body:SetUserValue("NX_GEN", st.gen)
+        force = true
+    end
+    if force then
+        st.sig = {}
+        st.heads = {}
+        st.have = {}
+    end
+    invtree.hide_game(inventory)
+    invtree.show_own(inventory, 1)
+    st.shown = true
+    -- 🔑 검색어가 바뀌면(v1.1.5 덧붙임, 주인 "검색하면 아무것도 안나와"): 걸러서 내용이 짧아지는데 스크롤은 그대로 되살렸다 →
+    --    아래로 내려 본 채 검색하면 줄어든 내용 밖(빈 곳)만 보였다. 게임 검색이 맞는 칸으로 스크롤하듯 맨 위로 올리고,
+    --    지금 탭에 맞는 것이 없으면 맞는 것이 있는 가방으로 넘기는 게임처럼 "모두 보기"로 넘긴다
+    local cap = inventory:GetUserValue("SEARCH_CAP")
+    if cap == nil or cap == "None" then
+        cap = ""
+    end
+    cap = string.lower(cap)
+    local search_changed = (st.search_cap or "") ~= cap
+    st.search_cap = cap
+    if search_changed then
+        st.scroll_top = true
+    end
+    local order, total = invtree.collect(inventory, st)
+    local tab_from = nil
+    if search_changed and cap ~= "" and total == 0 and st.tab ~= "All" then
+        tab_from = st.tab
+        st.tab = "All"
+        st.jump_last = nil
+        pcall(invtree.unblink, st)
+        invtree.save(st)
+        body, info = invtree.build(inventory, st) -- 세로 탭 그림(고른 탭)을 바꾼다
+        order, total = invtree.collect(inventory, st)
+    end
+    if search_changed then
+        invtree.log("[inv tree] 검색 '%s' -> 탭 %s%s · %d개 · 스크롤 맨 위", cap, tostring(st.tab),
+            tab_from and (" (" .. tab_from .. " 에 없음)") or "", total)
+    end
+    local scroll = body:GetScrollCurPos()
+    if st.scroll_top then
+        st.scroll_top = nil
+        scroll = 0
+    end
+    -- 보고 있는 탭을 다시 눌렀으면(Inventory_plus_invtree_TAB) 다음 새 아이템 칸 — 접혀 있으면 아래 쌓기 전에 편다
+    local jump = nil
+    if st.jump then
+        st.jump = nil
+        jump = invtree.jump_pick(st, order)
+    end
+    local slot_size, spc, pitch = invtree.cell(body)
+    local group_n = {}
+    for _, set in ipairs(order) do
+        local key = set.row.TreeGroup
+        group_n[key] = (group_n[key] or 0) + set.n
+    end
+    local used, post_slots = {}, {}
+    local y, n_draw = 4, 0
+    local cur_group, group_closed = nil, false
+    local group_y = {} -- 크기 로그용: 큰 묶음 머리글의 y
+    for _, set in ipairs(order) do
+        local row = set.row
+        if row.TreeGroup ~= cur_group then
+            cur_group = row.TreeGroup
+            if y > 4 then
+                y = y + 8
+            end
+            local gkey = "g:" .. cur_group
+            group_closed = (st.closed[gkey] ~= nil)
+            local name = "nx_tree_g_" .. cur_group
+            invtree.head(st, body, name, gkey,
+                string.format("{ol}{s18}{#FFE9B5}%s %s (%d)", group_closed and "[+]" or "[-]",
+                    tostring(row.TreeGroupCaption), group_n[cur_group]), 4, y, 28)
+            used[name] = true
+            group_y[#group_y + 1] = cur_group .. "@" .. tostring(y)
+            y = y + 28
+        end
+        if not group_closed then
+            local skey = "s:" .. row.slotset
+            local closed = (st.closed[skey] ~= nil)
+            local tname = "nx_tree_t_" .. row.slotset
+            invtree.head(st, body, tname, skey,
+                string.format("{ol}{s15}{#FFFFFF}%s %s (%d)", closed and "[+]" or "[-]", tostring(row.TreeSSetTitle),
+                    set.n), 14, y, 22)
+            used[tname] = true
+            y = y + 22
+            if not closed then
+                local name = invtree.SS .. row.slotset
+                local ss = invtree.slotset(body, name, slot_size, spc)
+                ss:SetOffset(8, y)
+                ss:ShowWindow(1)
+                if jump ~= nil and jump.set == set then
+                    jump.y = y + math.floor((jump.i - 1) / invtree.COLS) * pitch
+                    jump.ss = name
+                end
+                local drawn, rows = invtree.fill_set(inventory, st, ss, name, set, force, post_slots)
+                n_draw = n_draw + drawn
+                ss:Resize(invtree.COLS * pitch, rows * pitch)
+                used[name] = true
+                y = y + rows * pitch + 4
+            end
+        end
+    end
+    st.touch = nil
+    if total == 0 then
+        local empty = body:CreateOrGetControl("richtext", "nx_tree_empty", 14, 12, 400, 24)
+        AUTO_CAST(empty)
+        empty:EnableHitTest(0)
+        empty:SetText("{ol}{s16}" ..
+                          (cap ~= "" and
+                              Indun_panel_entry_t("검색에 맞는 아이템이 없습니다 (검색칸을 지우면 다시 보입니다)",
+                    "検索に一致するアイテムがありません (検索欄を消すと元に戻ります)",
+                    "No item matches the search (clear the search box to see all)") or st.tab == "Fav" and
+                              Indun_panel_entry_t("즐겨찾기가 없습니다. 다른 탭에서 아이템을 Alt + 좌클릭 하세요",
+                    "お気に入りがありません。他のタブでアイテムを Alt + 左クリック",
+                    "No favorites yet. Alt + left click an item on another tab") or
+                              Indun_panel_entry_t("이 탭에 보일 아이템이 없습니다", "このタブに表示するアイテムがありません",
+                    "Nothing to show on this tab")))
+        empty:SetOffset(14, 12)
+        empty:ShowWindow(1)
+        used["nx_tree_empty"] = true
+    end
+    -- 이번에 안 쓴 머리글 · 슬롯셋은 숨기고 맨 위로 치운다(스크롤 길이에 끼지 않게). 숨긴 슬롯셋의 기억은 버린다
+    for i = 0, body:GetChildCount() - 1 do
+        local child = body:GetChildByIndex(i)
+        if child ~= nil then
+            local name = child:GetName()
+            if used[name] ~= true and string.find(name, "nx_tree_", 1, true) == 1 and child:IsVisible() == 1 then
+                child:ShowWindow(0)
+                child:SetOffset(0, 0)
+                st.sig[name] = nil
+            end
+        end
+    end
+    local n_post = invtree.post(st, post_slots)
+    -- 세로 탭 N 배지(collect 가 st.new_badge 에 탭 키를 모아 둔다)
+    local n_badge = 0
+    local group = invtree.group(inventory)
+    for _, def in ipairs(invtree.TABS) do
+        local pic = group:GetChild("nx_tree_tab_" .. def[1])
+        if pic ~= nil then
+            local on = (st.new_badge ~= nil and st.new_badge[def[1]] == true)
+            if on then
+                n_badge = n_badge + 1
+            end
+            invtree.tab_badge(inventory, pic, on)
+        end
+    end
+    local label = st.tab
+    for _, def in ipairs(invtree.TABS) do
+        if def[1] == st.tab then
+            label = Indun_panel_entry_t(def[3], def[4], def[5])
+        end
+    end
+    info:SetText(string.format("{ol}{s15}{#FFE9B5}%s (%d){/}{/}  {s12}{#DDDDDD}%s", label, total,
+        Indun_panel_entry_t("Alt+클릭 = 즐겨찾기 · 자리 옮기기/정리는 가방 보기에서", "Alt+クリック = お気に入り · 並べ替え/整理はバッグ表示で",
+            "Alt+click = favorite · move/sort in the bag view")))
+    body:SetScrollPos(scroll)
+    body:InvalidateScrollBar()
+    if jump ~= nil and jump.y ~= nil then
+        -- 칸 줄이 위에서 두 번째 줄쯤(위에 머리글이 보이게). 펼쳐서 내용이 늘었을 수 있어 스크롤 끝을 다시 잰 뒤에 놓는다
+        scroll = math.max(0, jump.y - 54)
+        local max = body:GetScrollBarMaxPos()
+        if max ~= nil and scroll > max then
+            scroll = max
+        end
+        body:SetScrollPos(scroll)
+        invtree.blink(inventory, st, jump.ss, jump.i - 1)
+    end
+    inventory:Invalidate()
+    -- 크기 한 줄(달라졌을 때만): 내용 높이 · 상자 · 스크롤(그리기 전 → 뒤) · 크기 본 — 검은 줄 / 휠 스크롤 시험용
+    local geo = string.format("[inv tree] 탭 %s 내용 높이 %d · 상자 %dx%d @%d,%d · 스크롤 %d -> %d · %s · 칸 %d(간격 %d) · 화면 %s · 묶음 %s",
+        tostring(st.tab), y, body:GetWidth(), body:GetHeight(), body:GetX(), body:GetY(), scroll,
+        body:GetScrollCurPos(), tostring(st.geo), slot_size, spc, tostring(option.GetClientHeight and option.GetClientHeight() or "?"),
+        table.concat(group_y, " "))
+    if st.geo_logged ~= geo then
+        st.geo_logged = geo
+        Inventory_plus_perf(1, 0, "%s", geo)
+    end
+    local ms = imcTime.GetAppTimeMS() - t0
+    Inventory_plus_perf(ms, 5, "inv tree (%s%s) 탭 %s · 아이템 %d · 분류 %d · 다시 그린 칸 %d · 후처리 %d · 새 %d(N 배지 탭 %d)",
+        tostring(reason), force and " 전체" or "", tostring(st.tab), total, #order, n_draw, n_post, st.new_n or 0, n_badge)
+end
+
+-- 가방 보기로: 분류 보기 상자를 숨기고 게임 것을 되돌린다. 분류 보기를 보인 적이 없으면 게임 컨트롤을 건드리지 않는다
+function invtree.leave(inventory, st)
+    st.shown = false
+    local group = invtree.group(inventory)
+    local body = group and group:GetChild("nx_tree_body") or nil
+    if body == nil or body:IsVisible() ~= 1 then
+        return
+    end
+    invtree.show_own(inventory, 0)
+    invtree.show_game(inventory)
+    inventory:Invalidate()
+    inv_plus_post_safe(inventory, "view")
+end
+
+-- 실패: 가방 보기로 되돌리고 로그 한 줄. 저장된 설정은 그대로 둔다(다음 접속에 다시 시도한다)
+function invtree.fail(inventory, st, err)
+    st.on = false
+    st.failed = true
+    invtree.log("inv tree 실패 -> 가방 보기로 되돌림: %s", tostring(err))
+    pcall(invtree.leave, inventory, st)
+    pcall(invtree.button, inventory, st)
+    ui.SysMsg(Indun_panel_entry_t("[Nexus Addons] 분류 보기를 그리지 못해 가방 보기로 되돌렸습니다 (debug_log.txt)",
+        "[Nexus Addons] 分類表示を描けなかったためバッグ表示に戻しました (debug_log.txt)",
+        "[Nexus Addons] Category view failed; back to the bag view (debug_log.txt)"))
+end
+
+-- 지금 그린다(보일 때만). 닫혀 있거나 그리는 중이면 표시만 해 둔다
+function invtree.run(reason, force)
+    local st = invtree.state()
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or st.on ~= true or st.temp_off == true then
+        return
+    end
+    if force then
+        st.dirty = "full"
+    end
+    if inventory:IsVisible() ~= 1 or st.busy == true then
+        st.dirty = st.dirty or true
+        return
+    end
+    if not invtree.supported() then
+        invtree.fail(inventory, st, "게임 함수 또는 g.item_old_category 없음")
+        return
+    end
+    st.busy = true
+    local ok, err = pcall(invtree.draw, inventory, st, st.dirty == "full", reason)
+    st.busy = nil
+    if not ok then
+        invtree.fail(inventory, st, err)
+    end
+end
+
+-- 설정(st.on / st.temp_off)대로 화면을 맞춘다
+function invtree.apply(reason)
+    local st = invtree.state()
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil then
+        return
+    end
+    pcall(invtree.button, inventory, st)
+    if st.on == true and st.temp_off ~= true then
+        invtree.run(reason, true)
+    else
+        local ok, err = pcall(invtree.leave, inventory, st)
+        if not ok then
+            invtree.log("inv tree 되돌리기 에러 (%s): %s", tostring(reason), tostring(err))
+        end
+    end
+end
+
+-- 0.1초 모음: 예약은 하나만. 1.5초가 지난 예약은 사라진 것으로 본다(창이 닫히면 업데이트 스크립트가 멈춘다)
+function invtree.arm(st, inventory, delay)
+    local now = imcTime.GetAppTimeMS()
+    if st.armed ~= nil and now - st.armed < 1500 then
+        return
+    end
+    st.armed = now
+    inventory:RunUpdateScript("Inventory_plus_invtree_tick", delay or 0.1)
+end
+
+function Inventory_plus_invtree_tick(frame)
+    local st = invtree.state()
+    -- 끌고 있는 아이콘의 칸을 다시 그리면 안 된다 → 놓을 때까지 미룬다
+    if ui.GetLiftIcon() ~= nil then
+        st.armed = imcTime.GetAppTimeMS()
+        return 1
+    end
+    st.armed = nil
+    if st.dirty ~= nil then
+        invtree.run(st.reason or "msg", false)
+    end
+    return 0
+end
+
+-- 바뀐 것이 있다고 알린다(full = 칸 내용을 믿지 말고 전부 다시). 분류 보기가 꺼져 있으면 아무것도 안 한다
+function Inventory_plus_invtree_notify(reason, full, guid)
+    local st = g.invtree
+    if st == nil or st.on ~= true then
+        return
+    end
+    if full then
+        st.dirty = "full"
+    elseif st.dirty == nil then
+        st.dirty = true
+    end
+    if guid ~= nil and guid ~= "" and guid ~= "None" then
+        st.touch = st.touch or {}
+        st.touch[guid] = true
+    end
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or inventory:IsVisible() ~= 1 or st.temp_off == true then
+        return
+    end
+    if st.shown == true then
+        pcall(invtree.hide_game, inventory) -- 게임이 방금 가방 상자를 다시 보이게 했을 수 있다
+    end
+    st.reason = reason
+    invtree.arm(st, inventory, 0.1)
+end
+
+-- 아이템 메시지: 들고 남 · 개수는 달라진 칸만, 속성은 그 아이템만, 나머지(목록 · 잠금 · 수리 · 감정)는 전부
+function Inventory_plus_invtree_MSG(frame, msg, arg_str, arg_num)
+    if msg == "INV_ITEM_ADD" or msg == "INV_ITEM_REMOVE" or msg == "INV_ITEM_CHANGE_COUNT" then
+        Inventory_plus_invtree_notify(msg, false, nil)
+    elseif msg == "ITEM_PROP_UPDATE" then
+        Inventory_plus_invtree_notify(msg, false, arg_str)
+    else
+        Inventory_plus_invtree_notify(msg, true, nil)
+    end
+end
+
+-- 인벤을 열 때(Inventory_plus_INVENTORY_OPEN 이 부른다): 게임 칸을 먼저 숨기고 0.05초 뒤 그린다
+function Inventory_plus_invtree_open()
+    local st = invtree.state()
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil then
+        return
+    end
+    pcall(invtree.button, inventory, st)
+    -- 지난번 열려 있던 동안 본 탭의 N 배지를 이제 끈다(닫을 때까지는 남겨 둔다 — invtree.new_commit)
+    invtree.new_commit(st)
+    st.jump_last = nil
+    pcall(invtree.unblink, st)
+    if st.on ~= true then
+        return
+    end
+    if st.temp_off == true or not invtree.supported() then
+        pcall(invtree.leave, inventory, st)
+        return
+    end
+    pcall(invtree.hide_game, inventory)
+    st.dirty = st.dirty or true
+    st.reason = "open"
+    st.armed = nil
+    invtree.arm(st, inventory, 0.05)
+end
+
+-- 맵 입장(3SEC): 버튼만 만든다. 그리기는 인벤이 보일 때만 — 이미 열려 있으면 2초 뒤에
+function Inventory_plus_invtree_init()
+    local st = invtree.state()
+    st.busy = nil
+    st.armed = nil
+    st.sig = {}
+    st.heads = {}
+    st.dirty = "full"
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil then
+        return
+    end
+    invtree.button(inventory, st)
+    if not invtree.supported() then
+        invtree.log("inv tree OFF: 게임 함수 또는 nexus g.item_old_category 없음 -> 가방 보기만")
+        return
+    end
+    if st.on == true and st.temp_off ~= true and inventory:IsVisible() == 1 then
+        st.reason = "init"
+        invtree.arm(st, inventory, 2.0)
+    end
+end
+
+-- 제목 줄 버튼
+function Inventory_plus_invtree_TOGGLE(frame, ctrl)
+    local st = invtree.state()
+    st.on = not (st.on == true and st.temp_off ~= true)
+    st.want = st.on
+    st.temp_off = nil
+    st.failed = nil
+    invtree.save(st)
+    invtree.apply("toggle")
+    if st.on == true then
+        ui.SysMsg(Indun_panel_entry_t("[Nexus Addons] 분류 보기 — Alt + 좌클릭 = 즐겨찾기. 자리 옮기기 · 정리 · 우선 보관은 가방 보기에서",
+            "[Nexus Addons] 分類表示 — Alt + 左クリック = お気に入り。並べ替え・整理・優先保管はバッグ表示で",
+            "[Nexus Addons] Category view — Alt + left click = favorite. Move / sort / bag priority in the bag view"))
+    end
+end
+
+-- 세로 탭 · 머리글: 누른 컨트롤의 이벤트 안에서 다시 그리지 않고 틱으로 넘긴다
+function Inventory_plus_invtree_TAB(frame, ctrl, key, num)
+    local st = invtree.state()
+    if st.tab == key then
+        -- 보고 있는 탭을 다시 누름 = 다음 새 아이템 칸으로(invtree.jump_pick, 새 아이템이 없으면 아무 일 없다)
+        st.jump = true
+        Inventory_plus_invtree_notify("jump", false, nil)
+        return
+    end
+    st.tab = key
+    st.scroll_top = true
+    st.jump_last = nil
+    pcall(invtree.unblink, st)
+    invtree.save(st)
+    Inventory_plus_invtree_notify("tab", false, nil)
+end
+
+function Inventory_plus_invtree_HEAD(frame, ctrl, key, num)
+    local st = invtree.state()
+    if key == nil or key == "" or key == "None" then
+        return
+    end
+    if st.closed[key] ~= nil then
+        st.closed[key] = nil
+    else
+        st.closed[key] = 1
+    end
+    invtree.save(st)
+    Inventory_plus_invtree_notify("fold", false, nil)
+end
+
+-- 분류 보기 칸의 좌클릭: Alt 를 누르고 있으면 즐겨찾기 넣기 / 빼기, 아니면 게임 것 그대로(CHECK_INV_LBTN)
+function Inventory_plus_invtree_LBTN(frame, slot, arg_str, arg_num)
+    if keyboard.IsKeyPressed("LALT") == 1 or keyboard.IsKeyPressed("RALT") == 1 then
+        local ok, err = pcall(invtree.fav_toggle, slot)
+        if not ok then
+            invtree.log("inv tree 즐겨찾기 에러: %s", tostring(err))
+        end
+        ui.CancelLiftIcon()
+        return
+    end
+    if type(_G["CHECK_INV_LBTN"]) == "function" then
+        CHECK_INV_LBTN(frame, slot, arg_str, arg_num)
+    end
+end
+
+function invtree.fav_toggle(slot)
+    AUTO_CAST(slot)
+    local icon = slot:GetIcon()
+    if icon == nil then
+        return
+    end
+    local info = icon:GetInfo()
+    local clsid, guid = info.type, info:GetIESID()
+    local cls = GetClassByType("Item", clsid)
+    local st = invtree.state()
+    local key = invtree.fav_key(clsid, guid, cls)
+    local name = cls ~= nil and dictionary.ReplaceDicIDInCompStr(cls.Name) or tostring(clsid)
+    if st.fav[key] ~= nil then
+        st.fav[key] = nil
+        ui.SysMsg(Indun_panel_entry_t("[Nexus Addons] 즐겨찾기에서 뺌: ", "[Nexus Addons] お気に入り解除: ",
+            "[Nexus Addons] Favorite removed: ") .. name)
+    else
+        st.fav[key] = 1
+        ui.SysMsg(Indun_panel_entry_t("[Nexus Addons] 즐겨찾기에 넣음: ", "[Nexus Addons] お気に入り登録: ",
+            "[Nexus Addons] Favorite added: ") .. name)
+    end
+    invtree.save(st)
+    Inventory_plus_invtree_notify("fav", false, nil)
+end
+
+-- 🔴 분류 보기 칸 · 상자에 놓았을 때. 인벤에서 끈 것이면 아무것도 안 한다(자리 옮기기 없음).
+--    다른 창(장비 창 · 창고 · 파티 …)에서 끈 것만 게임 처리로 넘긴다 — 그때의 ext 는 그 창의 진짜 값이다
+function Inventory_plus_invtree_ON_DROP(frame, control, arg_str, arg_num)
+    local lift = ui.GetLiftIcon()
+    if lift == nil then
+        return
+    end
+    local from = lift:GetTopParentFrame()
+    if from == nil or from:GetName() == "inventory" then
+        return
+    end
+    if type(_G["INVENTORY_ON_DROP"]) == "function" then
+        INVENTORY_ON_DROP(frame, control, arg_str, arg_num)
+    end
+end
+
+-- 이 놓기를 막아야 하는가: 인벤 → 인벤이고, 끌어온 칸이 분류 보기 칸(또는 분류 보기 중의 비고정 칸)일 때
+function invtree.drop_blocked(frame)
+    local lift = ui.GetLiftIcon()
+    if lift == nil or frame == nil then
+        return false
+    end
+    local from = lift:GetTopParentFrame()
+    local to = frame:GetTopParentFrame()
+    if from == nil or to == nil or from:GetName() ~= "inventory" or to:GetName() ~= "inventory" then
+        return false
+    end
+    local slot = lift:GetParent()
+    if slot == nil then
+        return false
+    end
+    if INV_FIXED_IS_FIXED_SLOT(slot) == true then
+        return false
+    end
+    local parent = slot:GetParent()
+    if parent ~= nil and string.find(parent:GetName(), invtree.SS, 1, true) == 1 then
+        return true
+    end
+    local st = g.invtree
+    return st ~= nil and st.on == true and st.temp_off ~= true
+end
+
+-- 훅: 게임의 인벤 놓기. 분류 보기 칸에서 끈 것이면 원본(→ item.UnEquip(invIndex))을 부르지 않는다
+function Inventory_plus_INVENTORY_ON_DROP(frame, control, arg_str, arg_num)
+    -- 기능이 꺼져 있어도 분류 보기 칸(nx_tree_ss_*)에서 끈 것은 막는다(drop_blocked 첫 판정) — 꺼진 뒤 남은 칸이 있어도 안전
+    local ok, blocked = pcall(invtree.drop_blocked, frame)
+    if ok and blocked == true then
+        return
+    end
+    local origin = g.FUNCS and g.FUNCS["INVENTORY_ON_DROP"]
+    if origin ~= nil then
+        return origin(frame, control, arg_str, arg_num)
+    end
+end
+
+-- 훅: 다른 창이 인벤 칸에 "올릴 수 있는 아이템" 표시를 걸거나 풀 때. 그 표시는 고정 칸에만 되므로 거는 동안은 가방 보기
+function Inventory_plus_SET_SLOT_APPLY_FUNC(frame, func_name, slotset_name, inven_type_str)
+    local origin = g.FUNCS and g.FUNCS["SET_SLOT_APPLY_FUNC"]
+    if origin ~= nil then
+        origin(frame, func_name, slotset_name, inven_type_str)
+    end
+    if not Inventory_plus_on() then
+        return
+    end
+    local st = g.invtree
+    if st == nil or st.on ~= true then
+        return
+    end
+    local active = (func_name ~= nil and func_name ~= "None" and func_name ~= "")
+    if active == (st.temp_off == true) then
+        return
+    end
+    st.temp_off = active or nil
+    local ok, err = pcall(invtree.apply, active and "apply_on" or "apply_off")
+    if not ok then
+        invtree.log("inv tree 보기 전환 에러: %s", tostring(err))
+    end
+end
+
+-- ============================================================
+-- nexus 연결 — on_init · 끄기 · 설정창 · 개수 합침 등록 창 (요메뉴 mini 3초 단계 · mine IM_ 를 nexus 방식으로)
+-- nexus glue: on_init, turning off, settings frame, item merge registration window
+-- ============================================================
+
+-- 메시지 · 이벤트 스크립트로 불리는 이름 — g.guard_global 로 한 번씩 감싼다(에러는 debug_log.txt 에 `ERROR <이름>`)
+-- names called by messages / event scripts; each wrapped once by the error guard
+local inv_plus_guarded = {"Inventory_plus_inv_post_msg", "Inventory_plus_inv_post_tick", "Inventory_plus_invtree_MSG",
+                          "Inventory_plus_invtree_tick", "Inventory_plus_invtree_unblink",
+                          "Inventory_plus_invtree_WHEEL", "Inventory_plus_invtree_TOGGLE", "Inventory_plus_invtree_TAB",
+                          "Inventory_plus_invtree_HEAD", "Inventory_plus_invtree_LBTN",
+                          "Inventory_plus_invtree_ON_DROP", "Inventory_plus_settings_check",
+                          "Inventory_plus_merge_drop", "Inventory_plus_merge_remove"}
+
+function inventory_plus_on_init()
+    Inventory_plus_load_settings()
+    if g.settings.inventory_plus.use ~= 1 then
+        if g.inv_plus_started == true then
+            Inventory_plus_turn_off()
+        end
+        return
+    end
+    -- 옛 클라(트리 인벤)에는 고정 칸 가방이 없다 → 할 일이 없다 / nothing to do on the old tree inventory
+    if not g.inv_is_fixed() or type(_G["INV_FIXED_SLOTSET_OF_TAB"]) ~= "function" or type(INV_TAB_COUNT) ~= "number" then
+        g.inv_plus_started = nil
+        g.patch_skip("Inventory_plus", "INV_FIXED_* (old inventory)")
+        return
+    end
+    -- 🔴 요메뉴가 같이 깔려 있으면 분류 보기 · 훅이 둘이 된다(같은 인벤 칸을 두 쪽이 꾸민다) → 시작하지 않는다
+    if type(_G["mini_addons_invtree_TOGGLE"]) == "function" then
+        g.inv_plus_started = nil
+        if g.inv_plus_conflict_noted ~= true then
+            g.inv_plus_conflict_noted = true
+            g.log_to_file("[inv plus] yomae_menu inventory view found -> Inventory Plus not started")
+            CHAT_SYSTEM(Indun_panel_entry_t(
+                "[Nexus Addons] 요메뉴(yomae_menu)가 같이 켜져 있어 Inventory Plus 를 쓰지 않습니다 (둘 중 하나만 쓰세요)",
+                "[Nexus Addons] yomae_menu が有効なため Inventory Plus は動きません (どちらか一方だけ使ってください)",
+                "[Nexus Addons] yomae_menu is loaded, so Inventory Plus stays off (use only one of them)"))
+        end
+        return
+    end
+    g.inv_plus_started = true
+    g.inv_post_armed = nil
+    g.inv_post_busy = nil
+    -- 사본형 훅(g.setup_hook): 원본은 처음 한 번만 REPLACE 이름에 잡히므로 맵마다 다시 걸어도 감싼 함수를 원본으로 잡지 않는다
+    g.setup_hook(Inventory_plus_INVENTORY_TOTAL_LIST_GET, "INVENTORY_TOTAL_LIST_GET")
+    g.setup_hook(Inventory_plus_INV_FIXED_APPLY_FILTER, "INV_FIXED_APPLY_FILTER")
+    g.setup_hook(Inventory_plus_INVENTORY_ON_DROP, "INVENTORY_ON_DROP")
+    g.setup_hook(Inventory_plus_SET_SLOT_APPLY_FUNC, "SET_SLOT_APPLY_FUNC")
+    g.setup_hook_and_event(g.addon, "INVENTORY_OPEN", "Inventory_plus_INVENTORY_OPEN", true)
+    -- 메시지 등록은 입장마다 한 번(g.REGISTER 는 입장마다 비워진다 — 목록에서 껐다 켜도 두 번 등록하지 않는다)
+    if not g.REGISTER["inventory_plus_msg"] then
+        g.REGISTER["inventory_plus_msg"] = true
+        for _, msg in ipairs({"INV_ITEM_ADD", "INV_ITEM_REMOVE", "INV_ITEM_CHANGE_COUNT", "INV_ITEM_LIST_GET",
+                              "UPDATE_LOCK_STATE"}) do
+            g.addon:RegisterMsg(msg, "Inventory_plus_inv_post_msg")
+        end
+        -- 들고 남 · 개수 · 목록 · 잠금은 위 Inventory_plus_inv_post_msg 가 분류 보기에 넘겨준다(같은 메시지를 두 번 등록하지 않는다)
+        for _, msg in ipairs({"ITEM_PROP_UPDATE", "UPDATE_ITEM_REPAIR", "UPDATE_ITEM_APPRAISAL"}) do
+            g.addon:RegisterMsg(msg, "Inventory_plus_invtree_MSG")
+        end
+    end
+    for _, name in ipairs(inv_plus_guarded) do
+        g.guard_global(name)
+    end
+    invtree.sync()
+    local ok, err = pcall(Inventory_plus_invtree_init)
+    if not ok then
+        Inventory_plus_perf(1, 0, "inv tree init 에러: %s", tostring(err))
+    end
+    local inventory = ui.GetFrame("inventory")
+    if inventory ~= nil and inventory:IsVisible() == 1 then
+        inv_plus_post_safe(inventory, "init")
+    end
+end
+
+-- 기능을 껐다: 분류 보기를 닫고(가방 보기로) 버튼을 없애고, 꾸민 칸 · 합침 흐림을 되돌린다. 훅은 남지만 원본만 부른다
+-- feature turned off: back to the bag view, button removed, decorated / faded slots restored
+function Inventory_plus_turn_off()
+    g.inv_plus_started = nil
+    local st = invtree.sync()
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil then
+        return
+    end
+    local ok, err = pcall(invtree.leave, inventory, st)
+    if not ok then
+        Inventory_plus_perf(1, 0, "inv tree 끄기 에러: %s", tostring(err))
+    end
+    DESTROY_CHILD_BYNAME(inventory, "nx_tree_toggle")
+    g.inv_title_layout_later()
+    g.inv_deco_revert = true
+    inv_plus_post_safe(inventory, "off")
+end
+
+-- 설정 하나가 바뀐 뒤 화면을 맞춘다 / re-apply after one option changed
+function Inventory_plus_apply_option(key)
+    if not Inventory_plus_on() then
+        return
+    end
+    local inventory = ui.GetFrame("inventory")
+    if key == "tree" then
+        invtree.sync()
+        invtree.apply("option")
+        g.inv_title_layout_later()
+    elseif key == "slot_mod" then
+        Inventory_plus_inv_mod_changed()
+    elseif key == "merge" then
+        Inventory_plus_merge_refresh()
+    elseif key == "icor_search" then
+        if inventory ~= nil and inventory:IsVisible() == 1 then
+            inv_plus_post_safe(inventory, "search")
+        end
+        Inventory_plus_invtree_notify("search", false, nil)
+    end
+end
+
+-- 인벤이 열려 있으면 합침 표시를 바로 다시 입힌다(등록 · 해제 · 켜고 끄기 직후 — 요메뉴 IM_refresh_inventory).
+-- 분류 보기가 떠 있으면 후처리가 분류 보기에 다시 그리라고 알린다(reason "im")
+function Inventory_plus_merge_refresh()
+    local inventory = ui.GetFrame("inventory")
+    if inventory ~= nil and inventory:IsVisible() == 1 then
+        inv_plus_post_safe(inventory, "im")
+    end
+end
+
+-- ── 설정창(목록의 톱니 버튼) / settings frame ──
+local inv_plus_rows = {{"tree", "분류 보기 (인벤 제목 줄 버튼)", "分類表示 (インベントリのタイトル行ボタン)",
+                        "Category view (button on the inventory title row)",
+                        "{ol}인벤 제목 줄의 [분류 보기] 버튼으로 옛 인벤처럼 종류 탭 + 분류로 모아 봅니다{nl}Alt + 좌클릭 = 즐겨찾기 · 보고 있는 탭을 다시 누르면 새 아이템으로{nl}자리 옮기기 · 정리 · 우선 보관은 가방 보기에서 합니다",
+                        "{ol}インベントリのタイトル行の[分類表示]ボタンで旧インベントリのような種類タブ + 分類で表示します{nl}Alt + 左クリック = お気に入り · 表示中のタブをもう一度押すと新しいアイテムへ{nl}並べ替え・整理・優先保管はバッグ表示で行います",
+                        "{ol}The [Category view] button on the inventory title row shows the old type tabs and categories{nl}Alt + left click = favorite · click the open tab again to jump to new items{nl}Moving, sorting and bag priority are done in the bag view"},
+                       {"slot_mod", "인벤 슬롯 개조", "インベントリスロット改造", "Inventory slot decoration",
+                        "{ol}카드 = 일러스트, 스킬젬 = 스킬 아이콘, 제작서 = 만들 아이템(귀퉁이), 어시스터 카드 = 몬스터 그림, 거래 불가 아이커 = NoTrade",
+                        "{ol}カード = イラスト、スキルジェム = スキルアイコン、製作書 = 作るアイテム(隅)、アシスターカード = モンスター画像、取引不可イコル = NoTrade",
+                        "{ol}Card = illustration, skill gem = skill icon, recipe = the item it makes (corner), assister card = monster picture, untradable icor = NoTrade"},
+                       {"merge", "아이템 개수 합침", "アイテム個数まとめ", "Merge item slots",
+                        "{ol}등록한 아이템(겹치지 않는 사용 아이템)의 첫 칸에 총 개수(x30)를 적고 나머지 칸은 감춥니다{nl}분류 보기: 칸 하나로 보입니다. 가방 보기: 칸이 고정이라 나머지 칸은 희미하게 남고 그대로 쓸 수 있습니다{nl}[등록] 으로 아이템을 넣고 뺍니다",
+                        "{ol}登録したアイテム(重ならない使用アイテム)の最初の枠に合計数(x30)を書き、残りの枠は隠します{nl}分類表示: 1枠にまとまります。バッグ表示: 枠が固定なので残りはうっすら残り、そのまま使えます{nl}[登録]でアイテムを登録・解除します",
+                        "{ol}Writes the total (x30) on the first slot of each registered item (non-stackable usable items) and hides the others{nl}Category view: shown as one slot. Bag view: slots are fixed, so the others stay faintly visible and still work{nl}Use [Register] to add or remove items"},
+                       {"icor_search", "아이커 옵션 검색", "イコルオプション検索", "Icor option search",
+                        "{ol}인벤 검색에 아이커 옵션 · 스킬젬 클래스(예: 소드맨, 소드맨계열, 스킬젬) · 띄어 쓴 낱말(OR)도 찾습니다{nl}게임 검색이 흐리게 한 칸 가운데 맞는 칸을 다시 밝힙니다",
+                        "{ol}インベントリ検索でイコルのオプション · スキルジェムのクラス(例: ソードマン, ソードマン系, スキルジェム) · 空白区切りの単語(OR)も探します{nl}ゲームの検索が暗くした枠のうち一致する枠を明るくします",
+                        "{ol}The inventory search also matches icor options, skill gem classes (e.g. swordman, swordmantree, skillgem) and space-separated words (OR){nl}Slots the game search dimmed are lit again when they match"}}
+
+function Inventory_plus_settings_frame()
+    if type(g.inv_plus_settings) ~= "table" then
+        Inventory_plus_load_settings()
+    end
+    local name = addon_name_lower .. "inventory_plus_settings"
+    local frame = ui.CreateNewFrame("chat_memberlist", name)
+    AUTO_CAST(frame)
+    local list_frame = ui.GetFrame(addon_name_lower .. "list_frame")
+    if list_frame ~= nil then
+        frame:SetPos(list_frame:GetX() + list_frame:GetWidth(), list_frame:GetY())
+    else
+        frame:SetPos(400, 200)
+    end
+    frame:EnableHitTest(1)
+    frame:SetLayerLevel(999)
+    frame:SetSkinName("test_frame_low")
+    local title = frame:CreateOrGetControl("richtext", "title", 20, 10, 10, 30)
+    AUTO_CAST(title)
+    title:SetText("{#000000}{s20}Inventory Plus Settings")
+    local close = frame:CreateOrGetControl("button", "close", 0, 0, 20, 20)
+    AUTO_CAST(close)
+    close:SetImage("testclose_button")
+    close:SetGravity(ui.RIGHT, ui.TOP)
+    close:SetEventScript(ui.LBUTTONUP, "Inventory_plus_settings_close")
+    local gb = frame:CreateOrGetControl("groupbox", "inventory_plus_gb", 10, 40, 100, 100)
+    AUTO_CAST(gb)
+    gb:SetSkinName("bg")
+    gb:RemoveAllChild()
+    local width = title:GetWidth() + 80
+    local y = 10
+    for _, row in ipairs(inv_plus_rows) do
+        local key = row[1]
+        local check = gb:CreateOrGetControl("checkbox", "check_" .. key, 10, y, 20, 20)
+        AUTO_CAST(check)
+        check:SetCheck(g.inv_plus_settings[key] == 1 and 1 or 0)
+        check:SetEventScript(ui.LBUTTONUP, "Inventory_plus_settings_check")
+        check:SetEventScriptArgString(ui.LBUTTONUP, key)
+        local tip = Indun_panel_entry_t(row[5], row[6], row[7])
+        check:SetTextTooltip(tip)
+        local label = gb:CreateOrGetControl("richtext", "label_" .. key, 36, y + 1, 10, 20)
+        AUTO_CAST(label)
+        label:SetText("{ol}{s16}" .. Indun_panel_entry_t(row[2], row[3], row[4]))
+        label:SetTextTooltip(tip)
+        local right = 36 + label:GetWidth() + 20
+        if key == "merge" then
+            local reg = gb:CreateOrGetControl("button", "merge_register", right, y - 4, 80, 28)
+            AUTO_CAST(reg)
+            reg:SetSkinName("test_pvp_btn")
+            reg:SetText("{ol}{s14}" .. Indun_panel_entry_t("등록", "登録", "Register"))
+            reg:SetEventScript(ui.LBUTTONUP, "Inventory_plus_merge_frame")
+            reg:SetTextTooltip(Indun_panel_entry_t("{ol}합칠 아이템 등록 · 해제 창", "{ol}まとめるアイテムの登録・解除",
+                "{ol}Register or remove the items to merge"))
+            right = right + 90
+        end
+        width = math.max(width, right + 20)
+        y = y + 34
+    end
+    local note = gb:CreateOrGetControl("richtext", "note", 10, y + 2, 10, 20)
+    AUTO_CAST(note)
+    note:SetText("{ol}{s13}{#AAAAAA}" .. Indun_panel_entry_t("인벤 슬롯 개조 · 개수 합침은 분류 보기 칸에도 붙습니다",
+        "スロット改造・個数まとめは分類表示の枠にも付きます", "Decoration and merging also apply in the category view"))
+    width = math.max(width, note:GetWidth() + 40)
+    y = y + 30
+    frame:Resize(width + 20, y + 60)
+    gb:Resize(width, y + 10)
+    frame:ShowWindow(1)
+end
+
+function Inventory_plus_settings_close(frame)
+    ui.DestroyFrame(addon_name_lower .. "inventory_plus_settings")
+    ui.DestroyFrame(addon_name_lower .. "inventory_plus_merge")
+end
+
+function Inventory_plus_settings_check(frame, ctrl, key, num)
+    if type(g.inv_plus_settings) ~= "table" or g.inv_plus_settings[key] == nil then
+        return
+    end
+    AUTO_CAST(ctrl)
+    g.inv_plus_settings[key] = (ctrl:IsChecked() == 1) and 1 or 0
+    Inventory_plus_save_settings()
+    Inventory_plus_apply_option(key)
+end
+
+-- ── 개수 합침 등록 창(요메뉴 mine IM_frame_open) / item merge registration window ──
+-- keep_open 이면 열린 창을 다시 그린다. 아니면 열려 있을 때 닫는다(토글)
+function Inventory_plus_merge_frame(keep_open)
+    if type(g.inv_plus_settings) ~= "table" then
+        Inventory_plus_load_settings()
+    end
+    local name = addon_name_lower .. "inventory_plus_merge"
+    local frame = ui.GetFrame(name)
+    if frame ~= nil and frame:IsVisible() == 1 and keep_open ~= true then
+        ui.DestroyFrame(name)
+        return
+    end
+    local is_new = (frame == nil)
+    frame = ui.CreateNewFrame("chat_memberlist", name)
+    AUTO_CAST(frame)
+    if is_new then
+        local base = ui.GetFrame(addon_name_lower .. "inventory_plus_settings")
+        if base ~= nil and base:IsVisible() == 1 then
+            frame:SetPos(base:GetX() + base:GetWidth(), base:GetY())
+        else
+            frame:SetPos(500, 200)
+        end
+    end
+    frame:EnableHitTest(1)
+    frame:EnableMove(1)
+    frame:SetLayerLevel(999)
+    frame:SetSkinName("test_frame_low")
+    local w = 380
+    local title = frame:CreateOrGetControl("richtext", "title", 20, 10, 10, 30)
+    AUTO_CAST(title)
+    title:SetText("{#000000}{s20}" .. Indun_panel_entry_t("아이템 개수 합침", "アイテム個数まとめ", "Merge item slots"))
+    local close = frame:CreateOrGetControl("button", "close", 0, 0, 20, 20)
+    AUTO_CAST(close)
+    close:SetImage("testclose_button")
+    close:SetGravity(ui.RIGHT, ui.TOP)
+    close:SetEventScript(ui.LBUTTONUP, "Inventory_plus_merge_close")
+    local gb = frame:CreateOrGetControl("groupbox", "merge_gb", 10, 40, w - 20, 100)
+    AUTO_CAST(gb)
+    gb:SetSkinName("bg")
+    gb:RemoveAllChild()
+    gb:EnableScrollBar(0)
+    -- 등록: 왼쪽에 끌어다 놓는 칸, 오른쪽에 안내 / drop slot + guide
+    local drop = gb:CreateOrGetControl("slot", "merge_drop", 10, 10, 56, 56)
+    AUTO_CAST(drop)
+    drop:SetSkinName("invenslot2")
+    drop:EnablePop(0)
+    drop:EnableDrag(0)
+    drop:EnableDrop(1)
+    drop:SetEventScript(ui.DROP, "Inventory_plus_merge_drop")
+    local guide = gb:CreateOrGetControl("richtext", "merge_guide", 76, 12, w - 110, 50)
+    AUTO_CAST(guide)
+    guide:SetText("{ol}{s14}" .. Indun_panel_entry_t(
+        "인벤토리에서 아이템을 끌어다{nl}왼쪽 칸에 놓으면 등록됩니다{nl}{#AAAAAA}겹치지 않는 사용 아이템만",
+        "インベントリからアイテムを{nl}左の枠にドロップして登録{nl}{#AAAAAA}重ならない使用アイテムのみ",
+        "Drag an item from the inventory{nl}onto the slot to register it{nl}{#AAAAAA}non-stackable usable items only"))
+    guide:EnableHitTest(0)
+    -- 등록한 목록: 아이콘 + 이름 + 지금 개수 + 해제 버튼 / registered list
+    local list_y = 76
+    local row_w = w - 40
+    local items = g.inv_plus_settings.merge_items
+    if #items == 0 then
+        local empty = gb:CreateOrGetControl("richtext", "merge_empty", 10, list_y + 4, row_w, 20)
+        AUTO_CAST(empty)
+        empty:SetText("{ol}{s14}{#AAAAAA}" .. Indun_panel_entry_t("등록한 아이템이 없습니다", "登録されたアイテムはありません",
+            "Nothing registered yet"))
+        empty:EnableHitTest(0)
+    end
+    for i, id in ipairs(items) do
+        local clsid = tonumber(id) or 0
+        local cls = GetClassByType("Item", clsid)
+        local y = list_y + (i - 1) * 44
+        local row = gb:CreateOrGetControl("groupbox", "merge_row" .. i, 10, y, row_w, 40)
+        AUTO_CAST(row)
+        row:SetSkinName("None")
+        row:EnableScrollBar(0)
+        local slot = row:CreateOrGetControl("slot", "merge_slot", 2, 2, 36, 36)
+        AUTO_CAST(slot)
+        slot:SetSkinName("invenslot2")
+        slot:EnablePop(0)
+        slot:EnableDrag(0)
+        slot:EnableDrop(0)
+        local item_name = "?"
+        if cls ~= nil then
+            SET_SLOT_ITEM_CLS(slot, cls)
+            item_name = dictionary.ReplaceDicIDInCompStr(cls.Name)
+        end
+        local count = tonumber(session.GetInvItemCountByType(clsid)) or 0
+        local label = row:CreateOrGetControl("richtext", "merge_name", 46, 10, row_w - 46 - 70, 20)
+        AUTO_CAST(label)
+        label:SetText(string.format("{ol}{s14}%s  {#FFDD55}x%d", item_name, count))
+        label:EnableHitTest(0)
+        local del = row:CreateOrGetControl("button", "merge_del", row_w - 62, 6, 56, 28)
+        AUTO_CAST(del)
+        del:SetSkinName("test_pvp_btn")
+        del:SetText("{ol}{s14}" .. Indun_panel_entry_t("해제", "解除", "Remove"))
+        del:SetUserValue("NX_MERGE_ID", tostring(clsid))
+        del:SetEventScript(ui.LBUTTONUP, "Inventory_plus_merge_remove")
+    end
+    local rows = math.max(#items, 1)
+    local gb_h = list_y + rows * 44 + 10
+    gb:Resize(w - 20, gb_h)
+    frame:Resize(w, gb_h + 50)
+    frame:ShowWindow(1)
+end
+
+function Inventory_plus_merge_close(frame)
+    ui.DestroyFrame(addon_name_lower .. "inventory_plus_merge")
+end
+
+-- 인벤토리에서 끌어온 아이템을 등록 칸에 놓았다 / an item was dropped on the register slot
+function Inventory_plus_merge_drop(parent, ctrl)
+    local lift = ui.GetLiftIcon()
+    local info = lift and lift:GetInfo()
+    if info == nil then
+        return
+    end
+    local clsid = tonumber(info.type) or 0
+    if GetClassByType("Item", clsid) == nil then
+        return
+    end
+    if not Inventory_plus_merge_can_register(clsid) then
+        ui.SysMsg(Indun_panel_entry_t("겹치지 않는 사용 아이템만 등록할 수 있습니다", "重ならない使用アイテムだけ登録できます",
+            "Only non-stackable usable items can be registered"))
+        return
+    end
+    for _, id in ipairs(g.inv_plus_settings.merge_items) do
+        if tonumber(id) == clsid then
+            ui.SysMsg(Indun_panel_entry_t("이미 등록한 아이템입니다", "すでに登録されています", "Already registered"))
+            return
+        end
+    end
+    table.insert(g.inv_plus_settings.merge_items, clsid)
+    Inventory_plus_save_settings()
+    Inventory_plus_merge_frame(true)
+    Inventory_plus_merge_refresh()
+end
+
+function Inventory_plus_merge_remove(parent, ctrl)
+    local clsid = tonumber(ctrl:GetUserValue("NX_MERGE_ID")) or 0
+    for i, id in ipairs(g.inv_plus_settings.merge_items) do
+        if tonumber(id) == clsid then
+            table.remove(g.inv_plus_settings.merge_items, i)
+            break
+        end
+    end
+    Inventory_plus_save_settings()
+    -- 누른 버튼이 다시 그릴 때 지워진다 → 한 박자 미룬다 / the clicked button is destroyed by the redraw
+    ReserveScript("Inventory_plus_merge_frame(true)", 0.05)
+    Inventory_plus_merge_refresh()
+end
+-- inventory_plus ここまで
+
 
 -- no_check ここから
 function no_check_on_init()
