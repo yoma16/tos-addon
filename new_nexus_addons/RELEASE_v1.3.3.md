@@ -7,12 +7,21 @@
 
 ## 🇰🇷 한국어
 
-### 이번 업데이트 (v1.3.3) — Inventory Plus 개선
+### 이번 업데이트 (v1.3.3) — 인던 패널 혼자 입장 · Inventory Plus 개선
 
-> yomae_menu(요메뉴) v1.1.7 의 수정을 옮긴 것입니다. **아직 게임에서 확인하지 않았습니다.**
+> yomae_menu(요메뉴) v1.1.7 의 수정을 옮긴 것입니다(혼자 입장은 요메뉴에서 게임 확인). **New Nexus Addons 로는 아직 게임에서 확인하지 않았습니다.**
 > 문제가 있으면 `addons/_nexus_addons/debug_log.txt` 를 보내 주세요.
 >
 > ⚠️ **yomae_menu(요메뉴)와 같이 켜지 마세요.** 둘 다 넣으면 Inventory Plus 는 시작하지 않고 채팅에 한 줄 알립니다. 둘 중 하나만 `data` 폴더에 두세요.
+
+#### 인던 패널
+
+- **파티 없이 1인 레이드 · 챌린지 입장이 다시 됩니다.** 서버는 혼자 들어갈 때도 파티를 요구하는데, 게임 업데이트 뒤 패널의 자동 파티 만들기가 에러로 멈춰 "파티를 직접 만든 후에야 들어가지는" 상태였습니다.
+  이제 파티가 없으면 게임 기본 이름으로 파티를 먼저 만들고(파티 창은 뜨지 않음), 파티가 생기면 입장 창을 열어 들어갑니다. 대상: 레이드 줄의 S(1인), 텔하르샤 · 통곡의 묘지 등 1인 입장, 인던 목록의 1인 입장, 챌린지.
+  - 5초 안에 파티가 생기지 않으면 안내를 띄우고 멈춥니다. 파티가 이미 있으면 바로 들어갑니다. 만든 파티는 나온 뒤에도 그대로 둡니다.
+  - 서버가 입장을 거절하면 진행을 멈추고 `debug_log.txt` 에 거절 이유를 남깁니다(게임 메시지와 파티 창은 그대로).
+
+#### Inventory Plus
 
 아래는 전부 `Ctrl + `` 목록의 **Inventory Plus** 가 켜져 있을 때만 동작합니다(기본 꺼짐).
 
@@ -31,12 +40,21 @@
 
 ## 🇺🇸 English
 
-### What's new in v1.3.3 — Inventory Plus improvements
+### What's new in v1.3.3 — Indun Panel solo entry, Inventory Plus improvements
 
-> These fixes were moved over from yomae_menu v1.1.7. **They have not been checked in game yet.**
+> These fixes were moved over from yomae_menu v1.1.7 (the solo entry fix was confirmed in game there). **They have not been checked in game with New Nexus Addons yet.**
 > If something breaks, please send `addons/_nexus_addons/debug_log.txt`.
 >
 > ⚠️ **Do not run it together with yomae_menu.** With both loaded Inventory Plus stays off and says so in chat. Keep only one of them in the `data` folder.
+
+#### Indun Panel
+
+- **Solo raid and challenge entries work again without a party.** The server wants a party even for solo entries, and after the game update the panel's automatic party creation stopped with an error, so you had to make a party by hand first.
+  Now, with no party, the panel makes one with the game's default name (the party window does not open), and once it exists opens the entry window and enters. Covers the raid row S (solo), solo entries such as Telharsha and Wailing Graveyard, solo entry from the dungeon list, and challenges.
+  - If no party appears within 5 seconds it stops with a message. With a party already, it enters right away. The party it made is left as is after you come out.
+  - If the server refuses the entry, the run stops and the reason goes to `debug_log.txt` (the game message and party window still appear).
+
+#### Inventory Plus
 
 Everything below works only while **Inventory Plus** is on in the `Ctrl + `` list (off by default).
 
@@ -55,12 +73,21 @@ Everything below works only while **Inventory Plus** is on in the `Ctrl + `` lis
 
 ## 🇯🇵 日本語
 
-### 今回の更新 (v1.3.3) — Inventory Plus の改善
+### 今回の更新 (v1.3.3) — インダンパネル1人入場・Inventory Plus の改善
 
-> yomae_menu v1.1.7 の修正を移したものです。**まだゲーム内で確認していません。**
+> yomae_menu v1.1.7 の修正を移したものです(1人入場は yomae_menu でゲーム内確認済み)。**New Nexus Addons ではまだゲーム内で確認していません。**
 > 問題があれば `addons/_nexus_addons/debug_log.txt` を送ってください。
 >
 > ⚠️ **yomae_menu と同時に入れないでください。** 両方入れると Inventory Plus は起動せず、チャットに1行お知らせします。`data` フォルダにはどちらか一方だけを置いてください。
+
+#### インダンパネル
+
+- **パーティーなしで1人レイド・チャレンジに入れるようになりました。** サーバーは1人で入るときもパーティーを求めますが、ゲーム更新後にパネルの自動パーティー作成がエラーで止まり、「パーティーを手で作ってからでないと入れない」状態でした。
+  今はパーティーが無ければゲームの既定名でパーティーを先に作り(パーティー画面は開きません)、できたら入場画面を開いて入ります。対象: レイド行の S(1人)、テルハルシャ・嘆きの墓地などの1人入場、インダン一覧の1人入場、チャレンジ。
+  - 5秒以内にパーティーができなければ案内を出して止まります。パーティーがあればすぐ入ります。作ったパーティーは出た後もそのままです。
+  - サーバーが入場を断った場合は進行を止め、理由を `debug_log.txt` に残します(ゲームのメッセージとパーティー画面はそのまま)。
+
+#### Inventory Plus
 
 以下はすべて `Ctrl + `` 一覧の **Inventory Plus** がオンのときだけ動きます(初期OFF)。
 

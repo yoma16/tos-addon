@@ -68,7 +68,7 @@
 -- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
 -- 1.3.1 "Game UI update support, part 2 (moved from yomae_menu v1.1.5, confirmed there). Monster Card Changer runs again on the new client in its own window (10 presets, save / equip / remove, keep colours, team warehouse fetch/store) through a card-book engine that swaps all 12 slots with the client card preset TX; it never opens F1, and CCH's MCC linkage works again. Icor manager: [Icor save] opens a save panel inside the list window (same server request as the game, the game window is untouched). Indun List: representative class right-click again (own menu, ChangeRepresentationClass, recorded from UPDATE_REPRESENTATION_CLASS_ICON). Status Point Check: no F1 hook on the new client, open it with the config button. My buffs: no position or lock handle when the HUD editor owns the buff frame. Team warehouse category titles follow the client language. Muteki: the yomae_menu rework (bug fixes B1-B8, settings window rebuilt: current-buff strip to register in one click, one row per buff with expandable options, position mode, buff ids next to names, all-characters option for manual time / skill link; muteki.json kept, normalized on load). CCH: the yomae_menu improvements - five sets, per-set card book (save / equip on take-out / only picked slots / store cards on deposit, the old per-character value copied to each set), draggable settings window that remembers its spot and fits the screen height, Korean messages; the cupole preset link is not ported"
 -- 1.3.2 "Inventory Plus (new feature, moved from yomae_menu v1.1.5 where it was checked in game; default off): an old-style category view inside the new inventory - a [Category view] button on the inventory title row switches between the game bag view and type tabs (favorites first, then the old 11 tabs) with collapsible groups and categories, 12 slots per row, favorites by Alt + left click (equipment by item, everything else by kind, saved per account), red N badges on tabs with new items (clicking the open tab again jumps to the next new item), search filters the view (scrolls to the top, falls back to All when the tab has no match). Drag safety: dropping an item dragged out of the category view onto the inventory never reaches the game drop (which would send an unequip with the wrong index). Settings (gear): slot decoration (card art, skill gem icon, recipe target, assister monster, NoTrade icor), item merge (registered non-stackable consumables show the total on one slot; the other bag slots are faded, the category view shows one slot), icor option search (icor options, skill gem classes, OR words). Do not run together with yomae_menu"
--- 1.3.3 "Inventory Plus (moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
+-- 1.3.3 "Indun Panel: solo raid and challenge entries without a party make one first again - the new client's CREATE_PARTY_BTN needs a control and errored, so the panel now sends party.ReqPartyMake with the client default name, waits up to 5s for the party, then opens the entry window and enters (ReqMoveToIndun uses the window multipleCount); the server refusal INDUN_CANNOT_YET is logged and ends the run. Inventory Plus (both moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
 
 
 local addon_name = "_NEXUS_ADDONS"
@@ -3816,6 +3816,9 @@ function indun_panel_on_init()
     end
     g.setup_hook_and_event(g.addon, "INDUN_ALREADY_PLAYING", "Indun_panel_INDUN_ALREADY_PLAYING", false)
     g.setup_hook(Indun_panel_INDUNENTER_AUTOMATCH_TYPE, "INDUNENTER_AUTOMATCH_TYPE")
+    -- v1.3.3: 서버의 입장 거절(파티 창을 띄우는 함수)을 기록하고 진행 중인 입장을 멈춘다. 원본은 그대로
+    -- log the server's entry refusal and end the running entry; the original still runs
+    g.setup_hook(Indun_panel_INDUN_CANNOT_YET, "INDUN_CANNOT_YET")
 end
 
 function Indun_panel_earthtowershop_close(earthtowershop)
@@ -5733,7 +5736,12 @@ function Indun_panel_entry_start(kind, indun_type, match_type, step, item_name)
     Indun_panel_entry_log(string.format("entry %s %d/%d: start step=%s item=%s", kind, indun_type, match_type, step,
         tostring(item_name)))
     if step == "ui" then
-        Indun_panel_entry_open_ui(g.ip_entry)
+        -- 여기서 에러가 나면 틱이 예약되지 않아 클릭이 아무 일도 안 한 것처럼 보인다(v1.3.3 파티 만들기 에러) → 기록하고 진행
+        -- an error here used to skip the tick below, so the click silently did nothing
+        local ok, err = pcall(Indun_panel_entry_open_or_party, g.ip_entry)
+        if not ok then
+            Indun_panel_entry_log("[indun solo] open ui ERROR " .. tostring(err))
+        end
     end
     ReserveScript(string.format("Indun_panel_entry_tick(%d)", g.ip_entry_gen), 0.3)
 end
@@ -5760,22 +5768,122 @@ function Indun_panel_entry_tick(gen)
     ReserveScript(string.format("Indun_panel_entry_tick(%d)", gen), 0.3)
 end
 
-function Indun_panel_entry_open_ui(st)
-    -- 챌린지는 파티가 없으면 먼저 만든다(예전 Indun_panel_enter_challenge 그대로)
-    -- challenge makes a party first when there is none, as before
-    if st.kind == "ch" and not session.party.GetPartyInfo() then
-        CREATE_PARTY_BTN()
+-- ============================================================
+-- 1인 입장 전 파티 만들기 (v1.3.3 — yomae_menu v1.1.7 에서 옮김, 요메뉴에서 게임 확인)
+-- 🔴 서버는 1인 입장(ReqMoveToIndun(1))에도 **파티에 속해 있기**를 요구한다. 파티가 없으면 INDUN_CANNOT_YET("NotBelongsToParty")
+--    (클라 induninfo.lua:2715~2718 = 시스템 메시지 "파티에 속해있지 않습니다."(clientmessage.xml:11453) + ui.OpenFrame("party")).
+--    그래서 업스트림은 1인 · 챌린지 입장 전에 CREATE_PARTY_BTN() 으로 파티부터 만들었다.
+-- 🔴 새 클라(417421)의 CREATE_PARTY_BTN(control)(party.lua:458~492)은 control 의 최상위 창(party) 안의 이름 칸 · 분배 라디오를 읽고
+--    **끝에 party.ReqPartyMake(기본 이름)** 하나를 보낸다(:491). 인자 없이 부르면 첫 줄 control:GetTopParentFrame() 에서 에러 →
+--    창 열기 요청도 안 나가 "파티를 직접 만든 후에야 들어가진다" 였다.
+--    → 그 요청을 **직접** 보낸다. 기본 이름은 party.lua:433~446 PARTY_DEFAULT_NAME(local 이라 못 부른다)과 같은 계산.
+--    옛 클라의 CREATE_PARTY_BTN(party.lua:197~213)도 같은 이름으로 party.ReqPartyMake 만 불렀다
+-- the server refuses ReqMoveToIndun(1) without a party; the new CREATE_PARTY_BTN needs a control, so send the
+-- request it ends with (party.ReqPartyMake with the default name) ourselves
+-- ============================================================
+function Indun_panel_has_party()
+    return session.party.GetPartyInfo(PARTY_NORMAL) ~= nil
+end
+
+-- 파티가 있어야 하는 입장: 챌린지 전부 · 레이드 1인(업스트림과 같은 범위) / challenge and solo raid, as upstream
+function Indun_panel_entry_need_party(st)
+    if st.kind ~= "ch" and not (st.kind == "raid" and st.match_type == 1) then
+        return false
     end
-    -- 레이드(자동매칭·1인): 창을 여는 요청이 다르다. 1인은 파티가 없으면 먼저 만든다(예전 Indun_panel_enter_solo 그대로)
-    -- raids open through a different request; solo makes a party first, as before
-    if st.kind == "raid" then
-        if st.match_type == 1 and not session.party.GetPartyInfo() then
-            CREATE_PARTY_BTN()
+    return not Indun_panel_has_party()
+end
+
+-- party.lua PARTY_DEFAULT_NAME 과 같은 계산 / same as the client's local PARTY_DEFAULT_NAME
+function Indun_panel_party_default_name()
+    local nation = config.GetServiceNation()
+    if nation == "GLOBAL_KOR" then
+        nation = "KOR"
+    end
+    local cls = GetClass("DefPartyName", nation)
+    if cls == nil or cls.CMM_DefPartyName == nil then
+        cls = GetClass("DefPartyName", "GLOBAL")
+    end
+    if cls == nil or cls.CMM_DefPartyName == nil then
+        return nil
+    end
+    return dictionary.ReplaceDicIDInCompStr(cls.CMM_DefPartyName)
+end
+
+-- 파티 만들기 요청. 5초 안에 다시 누르면 보내지 않는다(재진입 · 연타 차단). false = 보낼 수 없음(기본 이름 없음)
+-- one party request; a second click within 5s only waits. false = no default name
+function Indun_panel_entry_party_req(st)
+    local now = imcTime.GetAppTimeMS()
+    st.party_ms = now
+    if g.ip_party_req_ms ~= nil and now - g.ip_party_req_ms < 5000 then
+        Indun_panel_entry_log(string.format("[indun solo] %s %d: party request already sent %dms ago -> wait", st.kind,
+            st.indun_type, now - g.ip_party_req_ms))
+        st.party_ms = g.ip_party_req_ms
+        return true
+    end
+    local name = Indun_panel_party_default_name()
+    if name == nil then
+        Indun_panel_entry_log(string.format("[indun solo] %s %d: no DefPartyName -> cannot make a party", st.kind,
+            st.indun_type))
+        return false
+    end
+    g.ip_party_req_ms = now
+    Indun_panel_entry_log(string.format("[indun solo] %s %d/%d: no party -> party.ReqPartyMake(\"%s\") at %s", st.kind,
+        st.indun_type, st.match_type, tostring(name), os.date("%H:%M:%S")))
+    party.ReqPartyMake(name)
+    return true
+end
+
+-- "ui" 단계에 들어갈 때: 파티가 필요한데 없으면 먼저 "party" 단계(만들고 생길 때까지 기다림), 아니면 입장 창을 연다
+-- entering "ui": go through "party" first when a party is needed and missing
+function Indun_panel_entry_open_or_party(st)
+    if Indun_panel_entry_need_party(st) then
+        st.step = "party"
+        st.n = 0
+        if not Indun_panel_entry_party_req(st) then
+            st.party_fail = true
         end
+        return
+    end
+    Indun_panel_entry_open_ui(st)
+end
+
+function Indun_panel_entry_open_ui(st)
+    -- 레이드(자동매칭·1인): 창을 여는 요청이 다르다 / raids open through a different request.
+    -- 1인 레이드도 ReqRaidAutoUIOpen → 창 → ReqMoveToIndun(1, n): 파티가 있으면 이 경로로 들어가진다
+    if st.kind == "raid" then
+        Indun_panel_entry_log(string.format("[indun solo] raid %d/%d: ReqRaidAutoUIOpen(%d) party=%s", st.indun_type,
+            st.match_type, st.indun_type, Indun_panel_has_party() and "yes" or "no"))
         ReqRaidAutoUIOpen(st.indun_type)
         return
     end
+    Indun_panel_entry_log(string.format("[indun solo] %s %d/%d: ReqChallengeAutoUIOpen(%d) party=%s", st.kind,
+        st.indun_type, st.match_type, st.indun_type, Indun_panel_has_party() and "yes" or "no"))
     ReqChallengeAutoUIOpen(st.indun_type)
+end
+
+-- 서버가 입장을 거절하며 부르는 함수(induninfo.lua:2715 — 시스템 메시지 + 파티 창). 인자를 남기고, 진행 중인 입장은 멈춘다
+-- (재요청하면 같은 거절만 되풀이된다). 원본은 그대로 부른다
+-- the server's refusal callback: log its args, end the running entry, then run the original
+function Indun_panel_INDUN_CANNOT_YET(...)
+    local args = {...}
+    local n = select("#", ...)
+    pcall(function()
+        local parts = {}
+        for i = 1, math.min(n, 6) do
+            parts[#parts + 1] = tostring(args[i])
+        end
+        local st = g.ip_entry
+        local line = string.format("[indun solo] server INDUN_CANNOT_YET(%s) during %s", table.concat(parts, ", "),
+            st and string.format("%s %d/%d step=%s", st.kind, st.indun_type, st.match_type, st.step) or "no entry")
+        if st ~= nil then
+            Indun_panel_entry_flush(st)
+            g.ip_entry = nil
+        end
+        g.log_to_file("[Indun Panel] " .. line)
+    end)
+    if g.FUNCS and g.FUNCS["INDUN_CANNOT_YET"] then
+        return g.FUNCS["INDUN_CANNOT_YET"](...)
+    end
 end
 
 function Indun_panel_entry_goto(st, step)
@@ -5783,7 +5891,7 @@ function Indun_panel_entry_goto(st, step)
     st.step = step
     st.n = 0
     if step == "ui" then
-        Indun_panel_entry_open_ui(st)
+        Indun_panel_entry_open_or_party(st)
     end
 end
 
@@ -5815,8 +5923,16 @@ function Indun_panel_entry_req(st)
             time = os.time()
         }
     end
-    Indun_panel_entry_log(string.format("entry %s %d: ReqMoveToIndun(%d) #%d", st.kind, st.indun_type, st.match_type, st.sent))
-    ReqMoveToIndun(st.match_type, 0)
+    -- 1인은 게임 "입장하기"(INDUNENTER_ENTER, indunenter.lua:1382~1383)처럼 창의 multipleCount(창을 열 때 0, :201)를 쓴다
+    -- solo uses the window's multipleCount like the game's own enter button
+    local count = 0
+    if st.match_type == 1 then
+        local enter = ui.GetFrame("indunenter")
+        count = enter and enter:GetUserIValue("multipleCount") or 0
+    end
+    Indun_panel_entry_log(string.format("entry %s %d: ReqMoveToIndun(%d, %d) #%d", st.kind, st.indun_type, st.match_type,
+        count, st.sent))
+    ReqMoveToIndun(st.match_type, count)
 end
 
 -- 레이드 첫 요청을 0.2초 미뤄 보낸다(Indun_panel_entry_step 참고) / the delayed first raid request
@@ -5867,6 +5983,28 @@ function Indun_panel_entry_step(st)
                 "입장권을 썼지만 입장 횟수가 늘지 않았습니다",
                 "チケットを使いましたが入場回数が増えませんでした",
                 "used a ticket but the entry count did not go up")
+        end
+        return false
+    end
+    if st.step == "party" then
+        if st.party_fail then
+            return Indun_panel_entry_fail(st,
+                "파티를 만들 수 없습니다. 파티를 만든 뒤 다시 눌러 주세요",
+                "パーティーを作れません。パーティーを作ってからもう一度押してください",
+                "could not make a party. Make one and press again")
+        end
+        if Indun_panel_has_party() then
+            Indun_panel_entry_log(string.format("[indun solo] %s %d: party ok after %dms -> open the entry window", st.kind,
+                indun_type, imcTime.GetAppTimeMS() - (st.party_ms or 0)))
+            Indun_panel_entry_goto(st, "ui")
+            return false
+        end
+        -- 5초(17틱) 안에 파티가 안 생기면 멈춘다. 파티 요청은 다시 보내지 않는다 / give up after 5s, no second request
+        if st.n >= 17 then
+            return Indun_panel_entry_fail(st,
+                "파티가 만들어지지 않았습니다. 파티를 만든 뒤 다시 눌러 주세요",
+                "パーティーが作られませんでした。パーティーを作ってからもう一度押してください",
+                "no party was made. Make one and press again")
         end
         return false
     end
