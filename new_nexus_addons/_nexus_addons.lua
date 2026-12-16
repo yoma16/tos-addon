@@ -68,12 +68,13 @@
 -- 1.3.0 "Game UI update support (KR rev 417421/417448/417551). New inventory: CCH, team warehouse (AWH), No Check, Aethergem, Job Change and icor buttons move to the inventory title row; the team warehouse list uses an embedded copy of the old category table (the client no longer serves inven_baseid, so the list was empty); CCH no longer opens the card book (it now opens F1, which closed the team warehouse and silently ended the run), gives up a stuck card/equip step after 5s/3s, uses the new free-slot count, logs each step to debug_log.txt and fixes an old typo that ended take-out. Equipment window: Continuous Reinforce v2 for the single [Reinforce] button (retry on fail, optional keep going and stop at +N), icor manager no longer reshapes the game window or replaces its engrave save (E button / set apply use the server request; save opens the game engrave tab). HUD: my-buff hiding rides the new full redraw (BUFF_CHECK_SEPARATELIST during BUFF_ON_MSG), separate buff re-lays out after its own slots, boss debuff listens to target buff messages, quest journal row fix, no buff frame SetPos over a HUD editor position. Framework: hooks are not installed on functions the client removed, re-entry during a hook broadcast runs the original only, hook handler errors are logged to debug_log.txt. Monster Card Changer and the representative-class / status point buttons are parked on the new client; MCC with the feature off no longer rebinds the F1 preset Apply button"
 -- 1.3.1 "Game UI update support, part 2 (moved from yomae_menu v1.1.5, confirmed there). Monster Card Changer runs again on the new client in its own window (10 presets, save / equip / remove, keep colours, team warehouse fetch/store) through a card-book engine that swaps all 12 slots with the client card preset TX; it never opens F1, and CCH's MCC linkage works again. Icor manager: [Icor save] opens a save panel inside the list window (same server request as the game, the game window is untouched). Indun List: representative class right-click again (own menu, ChangeRepresentationClass, recorded from UPDATE_REPRESENTATION_CLASS_ICON). Status Point Check: no F1 hook on the new client, open it with the config button. My buffs: no position or lock handle when the HUD editor owns the buff frame. Team warehouse category titles follow the client language. Muteki: the yomae_menu rework (bug fixes B1-B8, settings window rebuilt: current-buff strip to register in one click, one row per buff with expandable options, position mode, buff ids next to names, all-characters option for manual time / skill link; muteki.json kept, normalized on load). CCH: the yomae_menu improvements - five sets, per-set card book (save / equip on take-out / only picked slots / store cards on deposit, the old per-character value copied to each set), draggable settings window that remembers its spot and fits the screen height, Korean messages; the cupole preset link is not ported"
 -- 1.3.2 "Inventory Plus (new feature, moved from yomae_menu v1.1.5 where it was checked in game; default off): an old-style category view inside the new inventory - a [Category view] button on the inventory title row switches between the game bag view and type tabs (favorites first, then the old 11 tabs) with collapsible groups and categories, 12 slots per row, favorites by Alt + left click (equipment by item, everything else by kind, saved per account), red N badges on tabs with new items (clicking the open tab again jumps to the next new item), search filters the view (scrolls to the top, falls back to All when the tab has no match). Drag safety: dropping an item dragged out of the category view onto the inventory never reaches the game drop (which would send an unequip with the wrong index). Settings (gear): slot decoration (card art, skill gem icon, recipe target, assister monster, NoTrade icor), item merge (registered non-stackable consumables show the total on one slot; the other bag slots are faded, the category view shows one slot), icor option search (icor options, skill gem classes, OR words). Do not run together with yomae_menu"
+-- 1.3.3 "Indun Panel: solo raid and challenge entries without a party make one first again - the new client's CREATE_PARTY_BTN needs a control and errored, so the panel now sends party.ReqPartyMake with the client default name, waits up to 5s for the party, then opens the entry window and enters (ReqMoveToIndun uses the window multipleCount); the server refusal INDUN_CANNOT_YET is logged and ends the run. Inventory Plus (both moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.2"
+local ver = "1.3.3"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -3815,6 +3816,9 @@ function indun_panel_on_init()
     end
     g.setup_hook_and_event(g.addon, "INDUN_ALREADY_PLAYING", "Indun_panel_INDUN_ALREADY_PLAYING", false)
     g.setup_hook(Indun_panel_INDUNENTER_AUTOMATCH_TYPE, "INDUNENTER_AUTOMATCH_TYPE")
+    -- v1.3.3: 서버의 입장 거절(파티 창을 띄우는 함수)을 기록하고 진행 중인 입장을 멈춘다. 원본은 그대로
+    -- log the server's entry refusal and end the running entry; the original still runs
+    g.setup_hook(Indun_panel_INDUN_CANNOT_YET, "INDUN_CANNOT_YET")
 end
 
 function Indun_panel_earthtowershop_close(earthtowershop)
@@ -5732,7 +5736,12 @@ function Indun_panel_entry_start(kind, indun_type, match_type, step, item_name)
     Indun_panel_entry_log(string.format("entry %s %d/%d: start step=%s item=%s", kind, indun_type, match_type, step,
         tostring(item_name)))
     if step == "ui" then
-        Indun_panel_entry_open_ui(g.ip_entry)
+        -- 여기서 에러가 나면 틱이 예약되지 않아 클릭이 아무 일도 안 한 것처럼 보인다(v1.3.3 파티 만들기 에러) → 기록하고 진행
+        -- an error here used to skip the tick below, so the click silently did nothing
+        local ok, err = pcall(Indun_panel_entry_open_or_party, g.ip_entry)
+        if not ok then
+            Indun_panel_entry_log("[indun solo] open ui ERROR " .. tostring(err))
+        end
     end
     ReserveScript(string.format("Indun_panel_entry_tick(%d)", g.ip_entry_gen), 0.3)
 end
@@ -5759,22 +5768,122 @@ function Indun_panel_entry_tick(gen)
     ReserveScript(string.format("Indun_panel_entry_tick(%d)", gen), 0.3)
 end
 
-function Indun_panel_entry_open_ui(st)
-    -- 챌린지는 파티가 없으면 먼저 만든다(예전 Indun_panel_enter_challenge 그대로)
-    -- challenge makes a party first when there is none, as before
-    if st.kind == "ch" and not session.party.GetPartyInfo() then
-        CREATE_PARTY_BTN()
+-- ============================================================
+-- 1인 입장 전 파티 만들기 (v1.3.3 — yomae_menu v1.1.7 에서 옮김, 요메뉴에서 게임 확인)
+-- 🔴 서버는 1인 입장(ReqMoveToIndun(1))에도 **파티에 속해 있기**를 요구한다. 파티가 없으면 INDUN_CANNOT_YET("NotBelongsToParty")
+--    (클라 induninfo.lua:2715~2718 = 시스템 메시지 "파티에 속해있지 않습니다."(clientmessage.xml:11453) + ui.OpenFrame("party")).
+--    그래서 업스트림은 1인 · 챌린지 입장 전에 CREATE_PARTY_BTN() 으로 파티부터 만들었다.
+-- 🔴 새 클라(417421)의 CREATE_PARTY_BTN(control)(party.lua:458~492)은 control 의 최상위 창(party) 안의 이름 칸 · 분배 라디오를 읽고
+--    **끝에 party.ReqPartyMake(기본 이름)** 하나를 보낸다(:491). 인자 없이 부르면 첫 줄 control:GetTopParentFrame() 에서 에러 →
+--    창 열기 요청도 안 나가 "파티를 직접 만든 후에야 들어가진다" 였다.
+--    → 그 요청을 **직접** 보낸다. 기본 이름은 party.lua:433~446 PARTY_DEFAULT_NAME(local 이라 못 부른다)과 같은 계산.
+--    옛 클라의 CREATE_PARTY_BTN(party.lua:197~213)도 같은 이름으로 party.ReqPartyMake 만 불렀다
+-- the server refuses ReqMoveToIndun(1) without a party; the new CREATE_PARTY_BTN needs a control, so send the
+-- request it ends with (party.ReqPartyMake with the default name) ourselves
+-- ============================================================
+function Indun_panel_has_party()
+    return session.party.GetPartyInfo(PARTY_NORMAL) ~= nil
+end
+
+-- 파티가 있어야 하는 입장: 챌린지 전부 · 레이드 1인(업스트림과 같은 범위) / challenge and solo raid, as upstream
+function Indun_panel_entry_need_party(st)
+    if st.kind ~= "ch" and not (st.kind == "raid" and st.match_type == 1) then
+        return false
     end
-    -- 레이드(자동매칭·1인): 창을 여는 요청이 다르다. 1인은 파티가 없으면 먼저 만든다(예전 Indun_panel_enter_solo 그대로)
-    -- raids open through a different request; solo makes a party first, as before
-    if st.kind == "raid" then
-        if st.match_type == 1 and not session.party.GetPartyInfo() then
-            CREATE_PARTY_BTN()
+    return not Indun_panel_has_party()
+end
+
+-- party.lua PARTY_DEFAULT_NAME 과 같은 계산 / same as the client's local PARTY_DEFAULT_NAME
+function Indun_panel_party_default_name()
+    local nation = config.GetServiceNation()
+    if nation == "GLOBAL_KOR" then
+        nation = "KOR"
+    end
+    local cls = GetClass("DefPartyName", nation)
+    if cls == nil or cls.CMM_DefPartyName == nil then
+        cls = GetClass("DefPartyName", "GLOBAL")
+    end
+    if cls == nil or cls.CMM_DefPartyName == nil then
+        return nil
+    end
+    return dictionary.ReplaceDicIDInCompStr(cls.CMM_DefPartyName)
+end
+
+-- 파티 만들기 요청. 5초 안에 다시 누르면 보내지 않는다(재진입 · 연타 차단). false = 보낼 수 없음(기본 이름 없음)
+-- one party request; a second click within 5s only waits. false = no default name
+function Indun_panel_entry_party_req(st)
+    local now = imcTime.GetAppTimeMS()
+    st.party_ms = now
+    if g.ip_party_req_ms ~= nil and now - g.ip_party_req_ms < 5000 then
+        Indun_panel_entry_log(string.format("[indun solo] %s %d: party request already sent %dms ago -> wait", st.kind,
+            st.indun_type, now - g.ip_party_req_ms))
+        st.party_ms = g.ip_party_req_ms
+        return true
+    end
+    local name = Indun_panel_party_default_name()
+    if name == nil then
+        Indun_panel_entry_log(string.format("[indun solo] %s %d: no DefPartyName -> cannot make a party", st.kind,
+            st.indun_type))
+        return false
+    end
+    g.ip_party_req_ms = now
+    Indun_panel_entry_log(string.format("[indun solo] %s %d/%d: no party -> party.ReqPartyMake(\"%s\") at %s", st.kind,
+        st.indun_type, st.match_type, tostring(name), os.date("%H:%M:%S")))
+    party.ReqPartyMake(name)
+    return true
+end
+
+-- "ui" 단계에 들어갈 때: 파티가 필요한데 없으면 먼저 "party" 단계(만들고 생길 때까지 기다림), 아니면 입장 창을 연다
+-- entering "ui": go through "party" first when a party is needed and missing
+function Indun_panel_entry_open_or_party(st)
+    if Indun_panel_entry_need_party(st) then
+        st.step = "party"
+        st.n = 0
+        if not Indun_panel_entry_party_req(st) then
+            st.party_fail = true
         end
+        return
+    end
+    Indun_panel_entry_open_ui(st)
+end
+
+function Indun_panel_entry_open_ui(st)
+    -- 레이드(자동매칭·1인): 창을 여는 요청이 다르다 / raids open through a different request.
+    -- 1인 레이드도 ReqRaidAutoUIOpen → 창 → ReqMoveToIndun(1, n): 파티가 있으면 이 경로로 들어가진다
+    if st.kind == "raid" then
+        Indun_panel_entry_log(string.format("[indun solo] raid %d/%d: ReqRaidAutoUIOpen(%d) party=%s", st.indun_type,
+            st.match_type, st.indun_type, Indun_panel_has_party() and "yes" or "no"))
         ReqRaidAutoUIOpen(st.indun_type)
         return
     end
+    Indun_panel_entry_log(string.format("[indun solo] %s %d/%d: ReqChallengeAutoUIOpen(%d) party=%s", st.kind,
+        st.indun_type, st.match_type, st.indun_type, Indun_panel_has_party() and "yes" or "no"))
     ReqChallengeAutoUIOpen(st.indun_type)
+end
+
+-- 서버가 입장을 거절하며 부르는 함수(induninfo.lua:2715 — 시스템 메시지 + 파티 창). 인자를 남기고, 진행 중인 입장은 멈춘다
+-- (재요청하면 같은 거절만 되풀이된다). 원본은 그대로 부른다
+-- the server's refusal callback: log its args, end the running entry, then run the original
+function Indun_panel_INDUN_CANNOT_YET(...)
+    local args = {...}
+    local n = select("#", ...)
+    pcall(function()
+        local parts = {}
+        for i = 1, math.min(n, 6) do
+            parts[#parts + 1] = tostring(args[i])
+        end
+        local st = g.ip_entry
+        local line = string.format("[indun solo] server INDUN_CANNOT_YET(%s) during %s", table.concat(parts, ", "),
+            st and string.format("%s %d/%d step=%s", st.kind, st.indun_type, st.match_type, st.step) or "no entry")
+        if st ~= nil then
+            Indun_panel_entry_flush(st)
+            g.ip_entry = nil
+        end
+        g.log_to_file("[Indun Panel] " .. line)
+    end)
+    if g.FUNCS and g.FUNCS["INDUN_CANNOT_YET"] then
+        return g.FUNCS["INDUN_CANNOT_YET"](...)
+    end
 end
 
 function Indun_panel_entry_goto(st, step)
@@ -5782,7 +5891,7 @@ function Indun_panel_entry_goto(st, step)
     st.step = step
     st.n = 0
     if step == "ui" then
-        Indun_panel_entry_open_ui(st)
+        Indun_panel_entry_open_or_party(st)
     end
 end
 
@@ -5814,8 +5923,16 @@ function Indun_panel_entry_req(st)
             time = os.time()
         }
     end
-    Indun_panel_entry_log(string.format("entry %s %d: ReqMoveToIndun(%d) #%d", st.kind, st.indun_type, st.match_type, st.sent))
-    ReqMoveToIndun(st.match_type, 0)
+    -- 1인은 게임 "입장하기"(INDUNENTER_ENTER, indunenter.lua:1382~1383)처럼 창의 multipleCount(창을 열 때 0, :201)를 쓴다
+    -- solo uses the window's multipleCount like the game's own enter button
+    local count = 0
+    if st.match_type == 1 then
+        local enter = ui.GetFrame("indunenter")
+        count = enter and enter:GetUserIValue("multipleCount") or 0
+    end
+    Indun_panel_entry_log(string.format("entry %s %d: ReqMoveToIndun(%d, %d) #%d", st.kind, st.indun_type, st.match_type,
+        count, st.sent))
+    ReqMoveToIndun(st.match_type, count)
 end
 
 -- 레이드 첫 요청을 0.2초 미뤄 보낸다(Indun_panel_entry_step 참고) / the delayed first raid request
@@ -5866,6 +5983,28 @@ function Indun_panel_entry_step(st)
                 "입장권을 썼지만 입장 횟수가 늘지 않았습니다",
                 "チケットを使いましたが入場回数が増えませんでした",
                 "used a ticket but the entry count did not go up")
+        end
+        return false
+    end
+    if st.step == "party" then
+        if st.party_fail then
+            return Indun_panel_entry_fail(st,
+                "파티를 만들 수 없습니다. 파티를 만든 뒤 다시 눌러 주세요",
+                "パーティーを作れません。パーティーを作ってからもう一度押してください",
+                "could not make a party. Make one and press again")
+        end
+        if Indun_panel_has_party() then
+            Indun_panel_entry_log(string.format("[indun solo] %s %d: party ok after %dms -> open the entry window", st.kind,
+                indun_type, imcTime.GetAppTimeMS() - (st.party_ms or 0)))
+            Indun_panel_entry_goto(st, "ui")
+            return false
+        end
+        -- 5초(17틱) 안에 파티가 안 생기면 멈춘다. 파티 요청은 다시 보내지 않는다 / give up after 5s, no second request
+        if st.n >= 17 then
+            return Indun_panel_entry_fail(st,
+                "파티가 만들어지지 않았습니다. 파티를 만든 뒤 다시 눌러 주세요",
+                "パーティーが作られませんでした。パーティーを作ってからもう一度押してください",
+                "no party was made. Make one and press again")
         end
         return false
     end
@@ -28014,6 +28153,74 @@ local function inv_plus_icon(icon, info, rec, want)
     return true
 end
 
+-- 새 아이템 NEW 띠(바탕 picture + 글자 richtext). 게임 가방 칸의 _INV_FIXED_DRAW_LABEL(inventory.lua:1463)과 같은 모양.
+-- 분류 보기 칸(invtree.new_label)과 아래 inv_plus_new_front 가 같이 쓴다
+-- v1.3.3(요메뉴 v1.1.7) 주인 "빨강색이 너무 잘 안보여서 쨍한 빨강으로" — 분류 보기의 NEW 는 이 애드온이 그린다 → 게임 색
+-- (INV_SLOT_BADGE_NEW_TONE FF510C10, inventory.xml:10) 대신 이 색. 게임 가방 칸의 NEW 는 게임 것이라 색을 바꾸지 않는다
+-- the NEW badge drawn by the category view uses a bright red; the game's own bag badge keeps the game colour
+local INV_PLUS_NEW_TONE = "FFFF2020"
+
+local function inv_plus_new_draw(inventory, slot, name, bg_name, x, y, tone, alpha)
+    local text = inventory:GetUserConfig("INV_SLOT_BADGE_NEW")
+    if text == nil or text == "" or text == "None" then
+        text = "NEW"
+    end
+    local bg = slot:CreateOrGetControl("picture", bg_name, x, y, 31, 15)
+    AUTO_CAST(bg)
+    bg:SetImage("fullwhite")
+    bg:SetEnableStretch(1)
+    bg:SetColorTone(tone)
+    bg:EnableHitTest(0)
+    local label = slot:CreateOrGetControl("richtext", name, x, y, 31, 15)
+    AUTO_CAST(label)
+    local tpl = inventory:GetChild("invSlotStateTemplate")
+    if tpl ~= nil then
+        label:CloneFrom(tpl)
+        label:SetOffset(x, y)
+        label:Resize(31, 15)
+        label:SetTextByKey("state", text)
+    else
+        label:SetText("{s12}{b}{#FFF3DE}" .. text)
+    end
+    label:EnableHitTest(0)
+    label:ShowWindow(1)
+    if alpha ~= nil and alpha > 0 then
+        bg:SetAlpha(alpha)
+        label:SetAlpha(alpha)
+    end
+end
+
+-- v1.3.3(요메뉴 v1.1.7): NEW 띠를 NoTrade 위로. 칸의 자식은 **만든 순서대로** 그려진다 — NoTrade(nx_trade)는 후처리가 NEW 뒤에
+-- 만들어 NEW 를 덮었다(주인 "not trade가 더 위에 보여서 new 가 잘 안보여"). NoTrade 를 만든 직후 NEW 띠를 지우고 같은 자리에 다시 만든다.
+-- {글자, 바탕, 게임 것} — 게임 칸 invSlotState 는 교체 · 해제 표시에도 쓰이므로 NEW 일 때만(게임이 NEW 일 때만
+-- INV_NEW_TOOLTIP_GUID 를 적는다, inventory.lua:1598). 게임 것은 게임 색, 분류 보기 것은 INV_PLUS_NEW_TONE
+-- children draw in creation order, so NoTrade covered NEW: redraw the NEW badge right after NoTrade is made
+local INV_PLUS_NEW_PAIRS = {{"invSlotState", "invSlotStateBg", true}, {"nx_new", "nx_new_bg", false}}
+
+local function inv_plus_new_front(slot)
+    local inventory = slot:GetTopParentFrame()
+    if inventory == nil then
+        return
+    end
+    for _, p in ipairs(INV_PLUS_NEW_PAIRS) do
+        local label = slot:GetChild(p[1])
+        if label ~= nil and label:IsVisible() == 1 and (not p[3] or slot:GetUserValue("INV_NEW_TOOLTIP_GUID") ~= "None") then
+            local x, y = label:GetX(), label:GetY()
+            local tone = INV_PLUS_NEW_TONE
+            if p[3] then
+                tone = inventory:GetUserConfig("INV_SLOT_BADGE_NEW_TONE")
+            end
+            DESTROY_CHILD_BYNAME(slot, p[1])
+            DESTROY_CHILD_BYNAME(slot, p[2])
+            inv_plus_new_draw(inventory, slot, p[1], p[2], x, y, tone, slot:GetUserIValue("INV_SLOT_ALPHA"))
+            if g.inv_new_front_logged ~= true then
+                g.inv_new_front_logged = true
+                Inventory_plus_perf(1, 0, "[inv new badge] NEW raised over NoTrade (%s, %s)", p[1], inventory:GetName())
+            end
+        end
+    end
+end
+
 local function inv_plus_deco(slot, icon, info, rec, want)
     local d = rec.deco
     if d == "card" then
@@ -28033,6 +28240,7 @@ local function inv_plus_deco(slot, icon, info, rec, want)
             AUTO_CAST(trade)
             trade:SetText("{ol}{s10}NoTrade")
             trade:EnableHitTest(0)
+            inv_plus_new_front(slot)
             return true
         elseif not want and trade ~= nil then
             DESTROY_CHILD_BYNAME(slot, "nx_trade")
@@ -28528,20 +28736,86 @@ function invtree.state()
         st.on = st.want and invtree.enabled()
         st.tab = type(saved.tab) == "string" and saved.tab or "All"
         st.fav = type(saved.fav) == "table" and saved.fav or {}
-        st.closed = type(saved.closed) == "table" and saved.closed or {}
+        -- 접힌 머리글: v1.3.3 부터 **캐릭터별**(요메뉴 v1.1.7, 주인 "+ - 접는 기능 … 캐릭터별로 기억"). 같은 파일의 closed_cid[캐릭터 ID].
+        --   옛 계정 공용 closed 는 읽기만 하고 처음 보는 캐릭터의 시작값으로 복사한다(그대로 저장해 둔다)
+        -- folded headers are per character from v1.3.3; the old account-wide value seeds a new character
+        st.closed_legacy = type(saved.closed) == "table" and saved.closed or {}
+        st.closed_cid = type(saved.closed_cid) == "table" and saved.closed_cid or {}
+        st.closed = {}
+        st.closed_for = nil
         st.sig = {}
         st.heads = {}
     end
+    invtree.bind_closed(st)
     return st
 end
 
+-- 지금 캐릭터의 접힘 표를 st.closed 로 잡는다(캐릭터를 바꿔도 g 는 남으므로 부를 때마다 본다)
+-- point st.closed at this character's table (g survives a character switch, so check on every call)
+function invtree.bind_closed(st)
+    local cid = g.cid
+    if cid == nil then
+        local ok, v = pcall(function()
+            return session.GetMySession():GetCID()
+        end)
+        cid = ok and v or nil
+    end
+    if cid == nil then
+        return
+    end
+    cid = tostring(cid)
+    if st.closed_for == cid then
+        return
+    end
+    local src = "saved"
+    local t = st.closed_cid[cid]
+    if type(t) ~= "table" then
+        t = {}
+        for k, v in pairs(st.closed_legacy) do
+            t[k] = v
+        end
+        st.closed_cid[cid] = t
+        src = "legacy"
+    end
+    st.closed = t
+    st.closed_for = cid
+    st.closed_written = invtree.closed_sig(t)
+    local n = 0
+    for _ in pairs(t) do
+        n = n + 1
+    end
+    invtree.log("[inv fold] cid %s: %d closed (%s) %s", cid, n, src, st.path)
+end
+
+function invtree.closed_sig(t)
+    local keys = {}
+    for k in pairs(t) do
+        keys[#keys + 1] = tostring(k)
+    end
+    table.sort(keys)
+    return table.concat(keys, "|")
+end
+
 function invtree.save(st)
+    if st.closed_for ~= nil then
+        st.closed_written = invtree.closed_sig(st.closed)
+    end
     g.save_json(st.path, {
         on = st.want and 1 or 0,
         tab = st.tab,
         fav = st.fav,
-        closed = st.closed
+        closed = st.closed_legacy,
+        closed_cid = st.closed_cid
     })
+end
+
+-- 접기 · 펼치기 저장: 이 캐릭터의 접힘이 마지막으로 쓴 것과 같으면 쓰지 않는다
+-- fold save: skip when this character's folded set is what was last written
+function invtree.save_fold(st)
+    if st.closed_for ~= nil and invtree.closed_sig(st.closed) == st.closed_written then
+        return
+    end
+    invtree.save(st)
 end
 
 -- 기능(inventory_plus)과 그 안의 "분류 보기" 설정이 켜져 있나 / the feature and its tree option are on
@@ -28925,7 +29199,8 @@ function invtree.collect(inventory, st)
                         fav = true,
                         ord = row.ClassID,
                         name = rec.name or "",
-                        idx = inv_item.invIndex
+                        idx = inv_item.invIndex,
+                        new = (inv_item.isNew == true)
                     }
                 end
                 if show then
@@ -28950,7 +29225,8 @@ function invtree.collect(inventory, st)
                         fav = is_fav,
                         ord = row.ClassID,
                         name = rec.name or "",
-                        idx = inv_item.invIndex
+                        idx = inv_item.invIndex,
+                        new = (inv_item.isNew == true)
                     }
                     total = total + 1
                 end
@@ -28980,16 +29256,30 @@ function invtree.collect(inventory, st)
         return a.row.ClassID < b.row.ClassID
     end)
     for _, set in ipairs(order) do
-        -- 분류 안: 표의 줄 순서(주 무기 안에서 검 · 창 …) → 이름 → 가방 칸 번호
+        -- 분류 안: v1.3.3(요메뉴 v1.1.7) 주인 "나중에 들어온 것들이 중간에 자리 위치하는게 아니라 제일 마지막에" → **들어온 순서**.
+        --   ① 새 아이템 깃발(isNew, 게임이 이번 접속에 들어온 아이템에 켠다)이 있는 것을 맨 뒤 ② 그 안팎은 아이템 guid 오름차순 —
+        --   guid 는 서버가 아이템을 만들 때 매기는 번호라 새로 얻은 것이 크다(게임 제작 창도 guid 순서로 늘어놓는다, itemCraft.lua:564).
+        --   한계: 창고 · 팀 창고 · 우편에서 꺼낸 것은 옛 guid 라, 깃발이 꺼지면(가방 보기 칸에 마우스 · 재접속) 그 guid 자리로 간다.
+        --   묶음에 더해진 개수는 자리를 바꾸지 않는다. guid 는 숫자 문자열이라 길이 → 글자 순으로 비교한다
+        --   (예전: 표의 줄 순서 → 이름 → 가방 칸 번호. 새 가방은 칸 번호가 빈 칸 자리라 새 아이템이 중간에 끼었다)
+        -- within a category: new-flagged items last, otherwise by item guid (newer items have larger guids)
         table.sort(set.items, function(a, b)
-            if a.ord ~= b.ord then
-                return a.ord < b.ord
+            if a.new ~= b.new then
+                return b.new
             end
-            if a.name ~= b.name then
-                return a.name < b.name
+            local ga, gb = tostring(a.guid), tostring(b.guid)
+            if #ga ~= #gb then
+                return #ga < #gb
+            end
+            if ga ~= gb then
+                return ga < gb
             end
             return a.idx < b.idx
         end)
+    end
+    if g.inv_new_order_logged ~= true then
+        g.inv_new_order_logged = true
+        invtree.log("[inv new order] tab %s: groups sorted new-last then guid (%d new)", tostring(tab_key), n_new)
     end
     -- 개수 합침(Inventory_plus_merge_set): 등록한 종류는 묶음마다 맨 앞 한 칸만 남긴다(나머지는 칸을 만들지 않는다 — 빈칸도 안 남는다).
     -- 남긴 칸은 진짜 아이템 하나라 우클릭 · 끌기가 그 아이템에 그대로 된다. 다 쓰면 다음 것이 맨 앞이 된다.
@@ -29070,39 +29360,13 @@ function invtree.fill_slot(inventory, slot, it)
     end
 end
 
--- 새 아이템 칸의 NEW 띠 — 게임 가방 칸과 같은 모양(_INV_FIXED_SET_SLOT_BADGE: 2,2 · 31x15 · fullwhite 바탕에 INV_SLOT_BADGE_NEW_TONE,
+-- 새 아이템 칸의 NEW 띠 — 게임 가방 칸과 같은 모양(_INV_FIXED_SET_SLOT_BADGE: 2,2 · 31x15 · fullwhite 바탕(색만 INV_PLUS_NEW_TONE),
 -- 글자는 invSlotStateTemplate 복사). 즐겨찾기 별(1,1)과 겹치지 않게 별이 있으면 한 줄 아래. 지우기는 clear_slot 의 RemoveAllChild
 -- (칸 기억에 isNew 가 들어 있어 깃발이 꺼지면 다음 갱신에 칸을 다시 채운다)
 function invtree.new_label(inventory, slot, fav)
     slot:SetHeaderImage("None") -- 게임 비고정 칸 분기가 붙인 옛 'n' 머리 그림(inventory.lua:4713) 대신
-    local x, y = 2, fav and 18 or 2
-    local text = inventory:GetUserConfig("INV_SLOT_BADGE_NEW")
-    if text == nil or text == "" or text == "None" then
-        text = "NEW"
-    end
-    local tone = inventory:GetUserConfig("INV_SLOT_BADGE_NEW_TONE")
-    if tone == nil or tone == "" or tone == "None" then
-        tone = "FF510C10"
-    end
-    local bg = slot:CreateOrGetControl("picture", "nx_new_bg", x, y, 31, 15)
-    AUTO_CAST(bg)
-    bg:SetImage("fullwhite")
-    bg:SetEnableStretch(1)
-    bg:SetColorTone(tone)
-    bg:EnableHitTest(0)
-    local label = slot:CreateOrGetControl("richtext", "nx_new", x, y, 31, 15)
-    AUTO_CAST(label)
-    local tpl = inventory:GetChild("invSlotStateTemplate")
-    if tpl ~= nil then
-        label:CloneFrom(tpl)
-        label:SetOffset(x, y)
-        label:Resize(31, 15)
-        label:SetTextByKey("state", text)
-    else
-        label:SetText("{s12}{b}{#FFF3DE}" .. text)
-    end
-    label:EnableHitTest(0)
-    label:ShowWindow(1)
+    -- 바탕색은 v1.3.3 부터 게임 색(FF510C10)이 아니라 쨍한 빨강(INV_PLUS_NEW_TONE) / bright red from v1.3.3
+    inv_plus_new_draw(inventory, slot, "nx_new", "nx_new_bg", 2, fav and 18 or 2, INV_PLUS_NEW_TONE, nil)
 end
 
 -- 세로 탭 오른쪽 위의 N 배지(빨간 원 + 노란 N). 원 = 게임 가방 탭 배지와 같은 그림(inventory.xml INV_TAB_NEW_DOT = epi_guide_red_dot),
@@ -29220,7 +29484,7 @@ function invtree.jump_pick(st, order)
         end
     end
     if changed then
-        invtree.save(st)
+        invtree.save_fold(st)
     end
     pick.n = #list
     return pick
@@ -29863,7 +30127,7 @@ function Inventory_plus_invtree_HEAD(frame, ctrl, key, num)
     else
         st.closed[key] = 1
     end
-    invtree.save(st)
+    invtree.save_fold(st)
     Inventory_plus_invtree_notify("fold", false, nil)
 end
 
@@ -29993,12 +30257,91 @@ end
 
 -- 메시지 · 이벤트 스크립트로 불리는 이름 — g.guard_global 로 한 번씩 감싼다(에러는 debug_log.txt 에 `ERROR <이름>`)
 -- names called by messages / event scripts; each wrapped once by the error guard
+-- ============================================================
+-- 마켓을 인벤 앞으로 (v1.3.3, 요메뉴 v1.1.7 에서 옮김) — 주인: "마켓 창 열면 … 인벤토리가 더 상단에 보이거든?"
+--   게임 원본 동작이다: ON_OPEN_MARKET · MARKET_SELLMODE(addon.ipf/market/market.lua:47~59 · 2078~2085)가
+--   마켓을 연 **다음에** ui.OpenFrame("inventory") 를 부르고, 새 클라(417421)부터 두 창 모두 raisebyclick="true"
+--   (market.xml:9 · inventory.xml:8)라 나중에 열린 인벤이 앞에 온다.
+--   ■ 고침: 두 함수 뒤(원본 먼저)와 0.3초 · 1.2초 뒤(인벤 후처리 0.1초 · 분류 보기 그리기가 끝난 뒤)에 보이는 마켓 창을
+--     ui.SetTopMostFrame 으로 앞에 올린다(클라 lib_click_layer.lua:50 와 같은 함수). 마켓 레이어가 인벤보다 낮거나 같으면
+--     그동안만 인벤+1 로 올리고, 다음에 열 때 원래 값으로 되돌린 뒤 다시 잰다. 인벤은 닫지도 레이어를 바꾸지도 않는다(끌어 등록 유지)
+--   ■ nexus: Inventory Plus 가 켜져 있을 때만(목록이 50개로 꽉 차 따로 항목을 못 만든다). 훅은 남으므로 첫 줄에서 본다
+--   ■ 로그: 1.2초 단계에 debug_log.txt 로 [inv plus] [market front] 한 줄(세션 5줄 상한)
+-- the game opens the inventory right after the market (both raisebyclick in the new client), so the
+-- inventory lands in front; bring the visible market frame back to the front after open and after our redraws
+local INV_PLUS_MARKET_FRAMES = {"market", "market_sell", "market_cabinet"}
+
+local function inv_plus_market_front_do(reason)
+    local inventory = ui.GetFrame("inventory")
+    if inventory == nil or inventory:IsVisible() ~= 1 then
+        return
+    end
+    local mf = nil
+    for _, name in ipairs(INV_PLUS_MARKET_FRAMES) do
+        local f = ui.GetFrame(name)
+        if f ~= nil and f:IsVisible() == 1 then
+            mf = f
+            break
+        end
+    end
+    if mf == nil then
+        return
+    end
+    local name = mf:GetName()
+    g.market_front_base = g.market_front_base or {}
+    local base = g.market_front_base[name]
+    if base ~= nil and mf:GetLayerLevel() ~= base then
+        mf:SetLayerLevel(base) -- 지난번에 올려 둔 것을 되돌리고 다시 잰다 / undo the last raise, then measure again
+    end
+    local inv_layer = inventory:GetLayerLevel()
+    local m_layer = mf:GetLayerLevel()
+    local raised = 0
+    if m_layer <= inv_layer then
+        if base == nil then
+            g.market_front_base[name] = m_layer
+        end
+        mf:SetLayerLevel(inv_layer + 1)
+        raised = 1
+    end
+    if type(ui.SetTopMostFrame) == "function" then
+        ui.SetTopMostFrame(mf)
+    end
+    if reason == "late" then
+        Inventory_plus_perf(1, 0, "[market front] %s layer %d -> %d, inventory %d, raised %d", name, m_layer,
+            mf:GetLayerLevel(), inv_layer, raised)
+    end
+end
+
+-- 재진입 차단 + pcall / re-entry guard and pcall
+function Inventory_plus_market_front(reason)
+    if g.market_front_busy or not Inventory_plus_on() then
+        return
+    end
+    g.market_front_busy = true
+    local ok, err = pcall(inv_plus_market_front_do, reason)
+    g.market_front_busy = nil
+    if not ok then
+        Inventory_plus_perf(1, 0, "[market front] FAILED %s", tostring(err))
+    end
+end
+
+-- ON_OPEN_MARKET · MARKET_SELLMODE 뒤(원본 먼저, g.setup_hook_and_event 의 true) / after the original
+function Inventory_plus_market_front_open(my_frame, my_msg)
+    g.get_event_args(my_msg)
+    if not Inventory_plus_on() then
+        return
+    end
+    Inventory_plus_market_front("open")
+    ReserveScript("Inventory_plus_market_front('mid')", 0.3)
+    ReserveScript("Inventory_plus_market_front('late')", 1.2)
+end
+
 local inv_plus_guarded = {"Inventory_plus_inv_post_msg", "Inventory_plus_inv_post_tick", "Inventory_plus_invtree_MSG",
                           "Inventory_plus_invtree_tick", "Inventory_plus_invtree_unblink",
                           "Inventory_plus_invtree_WHEEL", "Inventory_plus_invtree_TOGGLE", "Inventory_plus_invtree_TAB",
                           "Inventory_plus_invtree_HEAD", "Inventory_plus_invtree_LBTN",
                           "Inventory_plus_invtree_ON_DROP", "Inventory_plus_settings_check",
-                          "Inventory_plus_merge_drop", "Inventory_plus_merge_remove"}
+                          "Inventory_plus_merge_drop", "Inventory_plus_merge_remove", "Inventory_plus_market_front"}
 
 function inventory_plus_on_init()
     Inventory_plus_load_settings()
@@ -30036,6 +30379,9 @@ function inventory_plus_on_init()
     g.setup_hook(Inventory_plus_INVENTORY_ON_DROP, "INVENTORY_ON_DROP")
     g.setup_hook(Inventory_plus_SET_SLOT_APPLY_FUNC, "SET_SLOT_APPLY_FUNC")
     g.setup_hook_and_event(g.addon, "INVENTORY_OPEN", "Inventory_plus_INVENTORY_OPEN", true)
+    -- 마켓을 인벤 앞으로(v1.3.3): 마켓을 연 뒤 게임이 인벤을 열어 인벤이 앞에 오는 것을 되돌린다
+    g.setup_hook_and_event(g.addon, "ON_OPEN_MARKET", "Inventory_plus_market_front_open", true)
+    g.setup_hook_and_event(g.addon, "MARKET_SELLMODE", "Inventory_plus_market_front_open", true)
     -- 메시지 등록은 입장마다 한 번(g.REGISTER 는 입장마다 비워진다 — 목록에서 껐다 켜도 두 번 등록하지 않는다)
     if not g.REGISTER["inventory_plus_msg"] then
         g.REGISTER["inventory_plus_msg"] = true

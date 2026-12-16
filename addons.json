@@ -26,10 +26,10 @@
     "name": "New Nexus Addons",
     "file": "new_nexus_addons",
     "extension": "ipf",
-    "fileVersion": "v1.3.2",
-    "releaseTag": "new_nexus_addons_v-1.3.2",
+    "fileVersion": "v1.3.3",
+    "releaseTag": "new_nexus_addons_v-1.3.3",
     "unicode": "⛄",
-    "description": "norisan의 Nexus Addons 프레임워크 yomae 포크. <br>v1.3.2: 새 기능 Inventory Plus(기본 꺼짐) — 인벤 분류 보기(종류 탭 · 즐겨찾기 · 새 아이템 N), 슬롯 개조 · 아이템 개수 합침 · 아이커 옵션 검색. 게임에서 확인됨. 요메뉴와 같이 쓰지 말 것. <br>yomae fork of norisan's Nexus Addons framework. <br>v1.3.2: new feature Inventory Plus (off by default) - inventory category view (type tabs, favorites, N for new items), slot decoration, item merge, icor option search. Confirmed in game. Do not use with yomae_menu. <br>norisan の Nexus Addons フレームワークの yomae フォーク。 <br>v1.3.2: 新機能 Inventory Plus(初期OFF) — インベントリ分類表示(種類タブ・お気に入り・新アイテム N)、スロット改造・アイテム個数まとめ・イコルオプション検索。ゲーム内で確認済み。yomae_menu と併用しないこと。",
+    "description": "norisan의 Nexus Addons 프레임워크 yomae 포크. <br>v1.3.3: 인던 패널 1인 · 챌린지 입장에서 파티가 없으면 먼저 만듭니다. Inventory Plus: 새 아이템 맨 뒤, NEW 를 NoTrade 위 빨강으로, 접힘 캐릭터별, 마켓 창 앞으로. 요메뉴와 같이 쓰지 말 것. <br>yomae fork of norisan's Nexus Addons framework. <br>v1.3.3: Indun Panel solo/challenge entry makes a party first if needed. Inventory Plus: new items last, red NEW over NoTrade, folds per character, market in front. Do not use with yomae_menu. <br>norisan の Nexus Addons フレームワークの yomae フォーク。 <br>v1.3.3: インダンパネルの1人・チャレンジ入場でパーティーが無ければ先に作ります。Inventory Plus: 新アイテムは最後、NEW を NoTrade の上に赤で、折りたたみはキャラごと、マーケットを前に。yomae_menu と併用しないこと。",
     "tags": ["yomae", "nexus", "ajinori", "new nexus", "요매"]
   },
   {
