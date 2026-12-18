@@ -30399,7 +30399,7 @@ function invtree.tools(inventory, st, order)
         elseif key == "icor" then
             text = "{img " .. icor_icon .. " 22 22}" .. arrow
             tip = Indun_panel_entry_t("{ol}아이커 ▾{nl}아이커 관리자(Goddess Icor Manager){nl}창만 엽니다",
-                "{ol}アイコル ▾{nl}アイコル管理(Goddess Icor Manager){nl}画面を開くだけです",
+                "{ol}イコル ▾{nl}イコル管理(Goddess Icor Manager){nl}画面を開くだけです",
                 "{ol}Icors ▾{nl}Icor manager (Goddess Icor Manager){nl}Only opens the window")
         else
             text = "{img sysmenu_sys 19 22}" .. arrow
@@ -30511,7 +30511,7 @@ function invtree.menu(kind)
     local items
     if kind == "icor" then
         -- nexus: 요메뉴 전용 창(거래불가 아이커 정리 · 아이커 조건 파편화)은 nexus 에 없어 뺐다
-        items = {{"icor_mgr", "아이커 관리자", "アイコル管理", "Icor manager"}}
+        items = {{"icor_mgr", "아이커 관리자", "イコル管理", "Icor manager"}}
     else
         items = {{"market", "마켓", "マーケット", "Market"},
                  {"cabinet", "장비 보관함", "装備保管箱", "Item cabinet"},
@@ -30520,7 +30520,7 @@ function invtree.menu(kind)
                  {"merge_cfg", "아이템 개수 합침 설정", "アイテム個数まとめ設定", "Merged count settings"}}
         -- nexus: 요메뉴 전용 "마켓 자동 구매" 는 nexus 에 없어 뺐다
     end
-    local title = kind == "icor" and Indun_panel_entry_t("아이커", "アイコル", "Icors") or Indun_panel_entry_t("바로가기", "ショートカット", "Shortcuts")
+    local title = kind == "icor" and Indun_panel_entry_t("아이커", "イコル", "Icors") or Indun_panel_entry_t("바로가기", "ショートカット", "Shortcuts")
     local context = ui.CreateContextMenu("NX_INVTREE_" .. string.upper(kind), "{ol}" .. title, 0, 0, 0, 0)
     for _, it in ipairs(items) do
         ui.AddContextMenuItem(context, Indun_panel_entry_t(it[2], it[3], it[4]), string.format("Inventory_plus_invtree_GO('%s')", it[1]))
