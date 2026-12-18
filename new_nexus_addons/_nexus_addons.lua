@@ -70,12 +70,13 @@
 -- 1.3.2 "Inventory Plus (new feature, moved from yomae_menu v1.1.5 where it was checked in game; default off): an old-style category view inside the new inventory - a [Category view] button on the inventory title row switches between the game bag view and type tabs (favorites first, then the old 11 tabs) with collapsible groups and categories, 12 slots per row, favorites by Alt + left click (equipment by item, everything else by kind, saved per account), red N badges on tabs with new items (clicking the open tab again jumps to the next new item), search filters the view (scrolls to the top, falls back to All when the tab has no match). Drag safety: dropping an item dragged out of the category view onto the inventory never reaches the game drop (which would send an unequip with the wrong index). Settings (gear): slot decoration (card art, skill gem icon, recipe target, assister monster, NoTrade icor), item merge (registered non-stackable consumables show the total on one slot; the other bag slots are faded, the category view shows one slot), icor option search (icor options, skill gem classes, OR words). Do not run together with yomae_menu"
 -- 1.3.3 "Indun Panel: solo raid and challenge entries without a party make one first again - the new client's CREATE_PARTY_BTN needs a control and errored, so the panel now sends party.ReqPartyMake with the client default name, waits up to 5s for the party, then opens the entry window and enters (ReqMoveToIndun uses the window multipleCount); the server refusal INDUN_CANNOT_YET is logged and ends the run. Inventory Plus (both moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
 -- 1.3.4 "Inventory Plus (moved from yomae_menu v1.1.7~1.1.8): the category view stays open while a scroll or tool picks its target - enchant scrolls, reinforce, Luciferi, transcend, ark, aether gem, relic gem, skill gem convert and unlock belonging scrolls, anvils, socket tickets, personal shop targets and gacha cubes - and marks the target slots in the view; a New tab above Favorites lists only new items by category; the game's sort / filter buttons are replaced in the category view by five buttons: fold / unfold all, clear new marks on every tab, order inside a category (arrival, name, grade - saved), Icors (Goddess Icor Manager) and Shortcuts (market, item cabinet, goddess equipment, monster cards, merged count settings)"
+-- 1.3.5 "Inventory Plus: dropping a storage / camp item on a bag tab button puts it in that bag again (the hook now passes the 5th argument added in rev 417723)"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.4"
+local ver = "1.3.5"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -30663,7 +30664,10 @@ function invtree.drop_blocked(frame)
 end
 
 -- 훅: 게임의 인벤 놓기. 분류 보기 칸에서 끈 것이면 원본(→ item.UnEquip(invIndex))을 부르지 않는다
-function Inventory_plus_INVENTORY_ON_DROP(frame, control, arg_str, arg_num)
+-- 1.3.5: 인수를 전부(...) 넘긴다 — rev 417723 에서 5번째 targetTab(가방 번호)이 생겼다. 4개만 넘기면 창고 · 캠프 아이템을
+--   가방 탭 버튼에 놓을 때(INV_FIXED_ON_TAB_DROP → INVENTORY_ON_DROP(…, t)) 고른 가방이 사라지고 지금 탭으로 들어간다
+-- 1.3.5: pass every argument through - rev 417723 added a 5th targetTab (bag index) used by INV_FIXED_ON_TAB_DROP
+function Inventory_plus_INVENTORY_ON_DROP(frame, control, arg_str, arg_num, ...)
     -- 기능이 꺼져 있어도 분류 보기 칸(nx_tree_ss_*)에서 끈 것은 막는다(drop_blocked 첫 판정) — 꺼진 뒤 남은 칸이 있어도 안전
     local ok, blocked = pcall(invtree.drop_blocked, frame)
     if ok and blocked == true then
@@ -30671,7 +30675,7 @@ function Inventory_plus_INVENTORY_ON_DROP(frame, control, arg_str, arg_num)
     end
     local origin = g.FUNCS and g.FUNCS["INVENTORY_ON_DROP"]
     if origin ~= nil then
-        return origin(frame, control, arg_str, arg_num)
+        return origin(frame, control, arg_str, arg_num, ...)
     end
 end
 
