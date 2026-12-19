@@ -71,12 +71,13 @@
 -- 1.3.3 "Indun Panel: solo raid and challenge entries without a party make one first again - the new client's CREATE_PARTY_BTN needs a control and errored, so the panel now sends party.ReqPartyMake with the client default name, waits up to 5s for the party, then opens the entry window and enters (ReqMoveToIndun uses the window multipleCount); the server refusal INDUN_CANNOT_YET is logged and ends the run. Inventory Plus (both moved from yomae_menu v1.1.7): the category view lists new items last in each category (new flag last, then item guid ascending), the NEW badge is drawn over NoTrade (category view and bag view) and the category view NEW badge is bright red, folded headers are remembered per character (the old account-wide value seeds a new character); with Inventory Plus on, the market window is brought in front of the inventory the game opens with it"
 -- 1.3.4 "Inventory Plus (moved from yomae_menu v1.1.7~1.1.8): the category view stays open while a scroll or tool picks its target - enchant scrolls, reinforce, Luciferi, transcend, ark, aether gem, relic gem, skill gem convert and unlock belonging scrolls, anvils, socket tickets, personal shop targets and gacha cubes - and marks the target slots in the view; a New tab above Favorites lists only new items by category; the game's sort / filter buttons are replaced in the category view by five buttons: fold / unfold all, clear new marks on every tab, order inside a category (arrival, name, grade - saved), Icors (Goddess Icor Manager) and Shortcuts (market, item cabinet, goddess equipment, monster cards, merged count settings)"
 -- 1.3.5 "Inventory Plus: dropping a storage / camp item on a bag tab button puts it in that bag again (the hook now passes the 5th argument added in rev 417723)"
+-- 1.3.6 "Market search: the option group / option droplists open right under their box again (the market window is scaled down next to the inventory since rev 417723, the list now follows the scaled box; always on, skipped when yomae_menu is loaded)"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.5"
+local ver = "1.3.6"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -2272,6 +2273,11 @@ end
 function _nexus_addons_GAME_START_3SEC(_nexus_addons, msg)
     _nexus_addons_init_addons(false, nil, _nexus_addons)
     g.addon:RegisterMsg('FPS_UPDATE', '_nexus_addons_update_frames')
+    -- 마켓 옵션 드롭박스 목록 위치(v1.3.6, 항상 켜짐) / market option droplist position (always on)
+    local ok, err = pcall(_nexus_addons_market_droplist_init)
+    if not ok then
+        g.log_to_file("[market droplist] init FAILED " .. tostring(err))
+    end
 end
 
 function _nexus_addons_fast_func(_nexus_addons)
@@ -30804,6 +30810,149 @@ function Inventory_plus_market_front_open(my_frame, my_msg)
     Inventory_plus_market_front("open")
     ReserveScript("Inventory_plus_market_front('mid')", 0.3)
     ReserveScript("Inventory_plus_market_front('late')", 1.2)
+end
+
+-- ============================================================
+-- 마켓 검색 옵션 드롭박스 목록을 칸 바로 밑에 (v1.3.6, 요메뉴 v1.1.9 항목 67 에서 옮김 — 요메뉴에서 게임 확인)
+-- market search option droplists open right under their box (moved from yomae_menu v1.1.9, confirmed in game there)
+--   ■ 원인 = 게임 원본(12-17 패치 417723). MARKET_FIT_WINDOW(addon.ipf/market/market.lua:12~32)가 인벤이 보이면 마켓 창을
+--     인벤 옆 폭에 맞춰 frame:SetScale(s, s)(30) 로 줄인다(scale_align="center top", market.xml:4). UI 폭 1920 − 인벤 690 − 8
+--     ≈ 1220 → s ≈ 0.95. 그런데 droplist 의 펼친 목록(엔진 팝업)은 **줄이기 전 좌표**(칸의 논리 위치) 밑에 떠서 줄어 그려진
+--     칸보다 왼쪽 · 아래로 떨어진다. 칸 = 컨트롤셋 market_option_group_select 의 groupList · nameList(controlset.xml:5236~5237) ·
+--     market_detail_option_select 의 groupList(:5248)
+--     the game scales the market frame down next to the inventory, but the droplist popup still opens at the unscaled spot
+--   ■ 고침: 엔진 CDropList:SetFrameOffset(dx, dy)(게임 월드맵이 같은 용도로 쓴다, worldmap2_uiscp.lua:174)로 줄어든 만큼을
+--     미리 더해 둔다. 배율 기준점 O = (창 x + 창 폭/2, 창 y), 칸 아래 왼쪽 P(논리) → 그려지는 자리 O + (P − O)·s
+--     → 보정 = (O − P)·(1 − s). 배율 = 게임이 적어 둔 MARKET_LAYOUT_WIDTH / 창 폭. 배율 1 이면 보정 0(= 원래대로)
+--     마켓이 보이는 동안 0.1초마다 market 창의 update script 로 다시 재고, 값이 바뀐 칸만 SetFrameOffset(칸의 user value 비교).
+--     칸 추가 · 스크롤 · 인벤 여닫기(배율 바뀜)를 따라간다. 선택 · 스크롤 · 닫기는 엔진 그대로. 마켓이 닫히면 멈춘다
+--   ■ nexus: 항상 켜짐(기능 목록이 50개로 꽉 차 있다 · 게임 원본 결함 고침). 훅은 3초 단계에서 ON_OPEN_MARKET 뒤(원본 먼저).
+--     요메뉴가 같이 깔려 있으면(같은 고침이 이미 돈다) 걸지 않는다. 재진입 깃발 · pcall, ReserveScript 없음
+--   ■ 로그(debug_log.txt, 세션 30줄 상한): 보정이 바뀔 때 [market droplist] 한 줄, 목록 팝업(_DropListFrame)이 보이면 한 번 그 위치
+local market_droplist = {
+    sets = {"optionGroupSet", "detailOptionSet"},
+    lists = {"groupList", "nameList"}
+}
+
+function market_droplist.log(fmt, ...)
+    g.mdl_log_n = (g.mdl_log_n or 0) + 1
+    if g.mdl_log_n <= 30 then
+        g.log_to_file("[market droplist] " .. string.format(fmt, ...))
+    end
+end
+
+function market_droplist.scale(frame)
+    local w = frame:GetWidth()
+    local avail = frame:GetUserIValue("MARKET_LAYOUT_WIDTH")
+    if w <= 0 or avail <= 0 or avail >= w then
+        return 1
+    end
+    return avail / w
+end
+
+function market_droplist.fix_one(frame, s, path, dl)
+    AUTO_CAST(dl)
+    local fx, fy, fw = frame:GetX(), frame:GetY(), frame:GetWidth()
+    local px = dl:GetGlobalX()
+    local py = dl:GetGlobalY() + dl:GetHeight()
+    local ox, oy = fx + fw / 2, fy
+    local dx = math.floor((ox - px) * (1 - s) + 0.5)
+    local dy = math.floor((oy - py) * (1 - s) + 0.5)
+    local key = dx .. "," .. dy
+    local old = dl:GetUserValue("NX_MDL_OFS")
+    if old == "None" or old == "" then
+        old = "0,0"
+    end
+    if old == key then
+        return
+    end
+    dl:SetFrameOffset(dx, dy)
+    dl:SetUserValue("NX_MDL_OFS", key)
+    market_droplist.log("%s box %d,%d -> drawn %d,%d (scale %.3f), list offset %s -> %s", path, px, py,
+        math.floor(ox + (px - ox) * s + 0.5), math.floor(oy + (py - oy) * s + 0.5), s, old, key)
+end
+
+function market_droplist.fix(frame)
+    local s = market_droplist.scale(frame)
+    for _, set_name in ipairs(market_droplist.sets) do
+        local set = GET_CHILD_RECURSIVELY(frame, set_name)
+        if set ~= nil and set:IsVisible() == 1 then
+            for i = 0, set:GetChildCount() - 1 do
+                local child = set:GetChildByIndex(i)
+                local cname = child and child:GetName() or ""
+                if string.find(cname, "SELECT_", 1, true) == 1 then
+                    for _, list_name in ipairs(market_droplist.lists) do
+                        local dl = GET_CHILD(child, list_name)
+                        if dl ~= nil then
+                            market_droplist.fix_one(frame, s, set_name .. "/" .. cname .. "/" .. list_name, dl)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- 진단: 펼친 목록 프레임이 보이면 한 번 그 자리를 남긴다(이름은 엔진 문자열 _DropListFrame — 못 찾으면 조용히 넘어간다)
+    -- diagnostics: log the open popup once (engine frame name; silently skipped if not found)
+    local ok, pop = pcall(ui.GetFrame, "_DropListFrame")
+    local shown = ok and pop ~= nil and pop:IsVisible() == 1
+    if shown and not g.mdl_pop_logged then
+        g.mdl_pop_logged = true
+        market_droplist.log("list shown at %d,%d %dx%d (scale %.3f)", pop:GetX(), pop:GetY(), pop:GetWidth(),
+            pop:GetHeight(), s)
+    elseif not shown then
+        g.mdl_pop_logged = nil
+    end
+end
+
+-- market 창 update script(0.1초). 1 = 계속, 0 = 멈춤 / market frame update script: 1 keep, 0 stop
+function _nexus_addons_market_droplist_watch(frame)
+    if frame == nil or frame:IsVisible() ~= 1 then
+        g.mdl_pop_logged = nil
+        g.mdl_tick = nil
+        return 0
+    end
+    g.mdl_tick = imcTime.GetAppTimeMS()
+    if g.mdl_busy then
+        return 1
+    end
+    g.mdl_busy = true
+    local ok, err = pcall(market_droplist.fix, frame)
+    g.mdl_busy = nil
+    if not ok then
+        market_droplist.log("FAILED %s", tostring(err))
+        return 0
+    end
+    return 1
+end
+
+-- ON_OPEN_MARKET 뒤(원본 먼저). 감시가 돌고 있으면(마지막 틱이 1초 안) 다시 걸지 않는다
+-- after the original; do not stack a second watch while one is ticking
+function _nexus_addons_market_droplist_open(my_frame, my_msg)
+    g.get_event_args(my_msg)
+    if g.mdl_tick ~= nil and imcTime.GetAppTimeMS() - g.mdl_tick < 1000 then
+        return
+    end
+    local market = ui.GetFrame("market")
+    if market ~= nil and market:IsVisible() == 1 then
+        g.mdl_tick = imcTime.GetAppTimeMS()
+        market:RunUpdateScript("_nexus_addons_market_droplist_watch", 0.1)
+    end
+end
+
+-- 3초 단계에서 입장마다(g.REGISTER 는 입장마다 비워진다) / every entry, from GAME_START_3SEC
+function _nexus_addons_market_droplist_init()
+    g.mdl_tick = nil
+    g.mdl_busy = nil
+    -- 요메뉴 v1.1.9 의 같은 고침이 있으면 그쪽에 맡긴다 / yomae_menu already runs the same fix
+    if type(_G["mini_addons_market_droplist_watch"]) == "function" then
+        if g.mdl_yomae_noted ~= true then
+            g.mdl_yomae_noted = true
+            g.log_to_file("[market droplist] yomae_menu fix found -> not started")
+        end
+        return
+    end
+    g.setup_hook_and_event(g.addon, "ON_OPEN_MARKET", "_nexus_addons_market_droplist_open", true)
+    g.guard_global("_nexus_addons_market_droplist_watch")
 end
 
 local inv_plus_guarded = {"Inventory_plus_inv_post_msg", "Inventory_plus_inv_post_tick", "Inventory_plus_invtree_MSG",
