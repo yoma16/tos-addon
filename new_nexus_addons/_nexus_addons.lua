@@ -72,12 +72,13 @@
 -- 1.3.4 "Inventory Plus (moved from yomae_menu v1.1.7~1.1.8): the category view stays open while a scroll or tool picks its target - enchant scrolls, reinforce, Luciferi, transcend, ark, aether gem, relic gem, skill gem convert and unlock belonging scrolls, anvils, socket tickets, personal shop targets and gacha cubes - and marks the target slots in the view; a New tab above Favorites lists only new items by category; the game's sort / filter buttons are replaced in the category view by five buttons: fold / unfold all, clear new marks on every tab, order inside a category (arrival, name, grade - saved), Icors (Goddess Icor Manager) and Shortcuts (market, item cabinet, goddess equipment, monster cards, merged count settings)"
 -- 1.3.5 "Inventory Plus: dropping a storage / camp item on a bag tab button puts it in that bag again (the hook now passes the 5th argument added in rev 417723)"
 -- 1.3.6 "Market search: the option group / option droplists open right under their box again (the market window is scaled down next to the inventory since rev 417723, the list now follows the scaled box; always on, skipped when yomae_menu is loaded)"
+-- 1.3.7 "Indun Panel: panel size option (80% / 100%) - SIZE button in the panel settings next to SKIN SELECT, saved as etc.scale_pct (default 80 as before), the panel redraws at the saved position right away"
 
 
 local addon_name = "_NEXUS_ADDONS"
 local addon_name_lower = string.lower(addon_name)
 local author = "yomae"
-local ver = "1.3.6"
+local ver = "1.3.7"
 
 _G["ADDONS"] = _G["ADDONS"] or {}
 _G["ADDONS"][author] = _G["ADDONS"][author] or {}
@@ -3362,6 +3363,8 @@ end
 
 -- indun_panel ここから
 -- レイアウト縮小率 (1.0 = 従来サイズ)。座標/サイズは全て ip_s() を通す
+-- 크기는 설정(etc.scale_pct = 80 / 100)에서 고른다. 아래 IP_* 값은 Indun_panel_apply_scale 이 다시 계산한다
+-- the size is picked in the settings (etc.scale_pct); Indun_panel_apply_scale recomputes the IP_* values below
 local IP_SCALE = 0.8
 local function ip_s(v)
     return math.floor(v * IP_SCALE + 0.5)
@@ -3380,29 +3383,56 @@ local function ip_f(v)
     end
     return string.format("{s%d}", picked)
 end
--- ツールチップ用の共通プレフィクス (アウトライン + 縮小フォント)。暗い背景に出るので {ol} は必須
-local IP_TIP_OL = "{ol}" .. ip_f(16)
 -- 枠の見た目は cupole_manager の HUD と合わせる (cupole_manager.lua: SetSkinName("bg2") + SetAlpha(110))
 local IP_SKIN_DEFAULT = "bg2"
 local IP_ALPHA = 110
-local IP_BTN_GAP = ip_s(8) -- ボタン同士の最小間隔
--- 内側余白。バーと設定フレームで同じ値を使い、左/上の余白を揃える
-local IP_PAD = ip_s(10)
-local IP_BTN_W = ip_s(105) -- 文字ボタン共通幅。"INDUNPANEL" が ip_f(16) で左右に余白を持って収まる幅
-local IP_BTN_H = ip_s(30)
-local IP_BTN_Y = IP_PAD -- バーも設定フレームも上余白は IP_PAD で統一
-local IP_BAR_H = IP_PAD * 2 + IP_BTN_H -- バー(閉じた状態)の高さ = 上下余白 + ボタン
-local IP_BTN_STEP = IP_BTN_W + IP_BTN_GAP * 2 -- 文字ボタンを並べる送り幅
-local IP_SET_W = ip_s(70) -- SET A/B/C は短いラベルなので細く (バー全体の横幅を詰める)
-local IP_SET_STEP = IP_SET_W + IP_BTN_GAP * 2
-local IP_ICON = ip_s(29) -- ショートカットアイコン共通サイズ
-local IP_ICON_Y = math.floor((IP_BAR_H - IP_ICON) / 2)
-local IP_ROW_H = ip_s(33) + ip_s(5) -- 行の送り。ボタン(IP_BTN_H)より広くして行間を空ける
-local IP_ROW_TOP = IP_BAR_H + ip_s(12) -- 1行目(challenge)をバーから離す
-local IP_ICON_GAP = ip_s(4) -- アイコン同士は文字ボタンより詰める
-local IP_ICON_STEP = ip_s(30) -- ショートカットアイコンを並べる送り幅
--- 展開時のパネル最小幅。実際の幅はバーの実測値(g.indun_panel_bar_w)と比較して広い方を使う
-local IP_PANEL_W = ip_s(750)
+-- 아래 값은 전부 IP_SCALE 에서 나온다 -> Indun_panel_apply_scale 이 채운다(파일 로드 때 한 번 + 크기를 바꿀 때)
+-- all of these derive from IP_SCALE and are (re)filled by Indun_panel_apply_scale
+local IP_TIP_OL -- ツールチップ用の共通プレフィクス (アウトライン + 縮小フォント)。暗い背景に出るので {ol} は必須
+local IP_BTN_GAP -- ボタン同士の最小間隔
+local IP_PAD -- 内側余白。バーと設定フレームで同じ値を使い、左/上の余白を揃える
+local IP_BTN_W -- 文字ボタン共通幅。"INDUNPANEL" が ip_f(16) で左右に余白を持って収まる幅
+local IP_BTN_H
+local IP_BTN_Y -- バーも設定フレームも上余白は IP_PAD で統一
+local IP_BAR_H -- バー(閉じた状態)の高さ = 上下余白 + ボタン
+local IP_BTN_STEP -- 文字ボタンを並べる送り幅
+local IP_SET_W -- SET A/B/C は短いラベルなので細く (バー全体の横幅を詰める)
+local IP_SET_STEP
+local IP_ICON -- ショートカットアイコン共通サイズ
+local IP_ICON_Y
+local IP_ROW_H -- 行の送り。ボタン(IP_BTN_H)より広くして行間を空ける
+local IP_ROW_TOP -- 1行目(challenge)をバーから離す
+local IP_ICON_GAP -- アイコン同士は文字ボタンより詰める
+local IP_ICON_STEP -- ショートカットアイコンを並べる送り幅
+local IP_PANEL_W -- 展開時のパネル最小幅。実際の幅はバーの実測値(g.indun_panel_bar_w)と比較して広い方を使う
+
+-- 크기 비율을 정하고 IP_* 값을 다시 계산한다. 80 / 100 만 받는다(그 밖의 값은 80)
+-- set the scale (80 or 100 percent; anything else falls back to 80) and recompute the IP_* values
+function Indun_panel_apply_scale(pct)
+    if pct ~= 100 then
+        pct = 80
+    end
+    IP_SCALE = pct / 100
+    IP_TIP_OL = "{ol}" .. ip_f(16)
+    IP_BTN_GAP = ip_s(8)
+    IP_PAD = ip_s(10)
+    IP_BTN_W = ip_s(105)
+    IP_BTN_H = ip_s(30)
+    IP_BTN_Y = IP_PAD
+    IP_BAR_H = IP_PAD * 2 + IP_BTN_H
+    IP_BTN_STEP = IP_BTN_W + IP_BTN_GAP * 2
+    IP_SET_W = ip_s(70)
+    IP_SET_STEP = IP_SET_W + IP_BTN_GAP * 2
+    IP_ICON = ip_s(29)
+    IP_ICON_Y = math.floor((IP_BAR_H - IP_ICON) / 2)
+    IP_ROW_H = ip_s(33) + ip_s(5)
+    IP_ROW_TOP = IP_BAR_H + ip_s(12)
+    IP_ICON_GAP = ip_s(4)
+    IP_ICON_STEP = ip_s(30)
+    IP_PANEL_W = ip_s(750)
+    return pct
+end
+Indun_panel_apply_scale(80)
 -- 단축 아이콘 목록. 예전엔 같은 목록이 세 벌(아이콘 줄 그리기 / 설정창 체크박스 /
 -- 기본 설정 cols)이었다 -> 하나만 고치면 아이콘이 안 나오거나 저장이 안 되는 증상이 난다.
 -- one list drives the icon row, the config checkboxes and the default settings
@@ -3792,6 +3822,9 @@ function Indun_panel_load_settings()
     if settings.etc.sin_understaff_540 == nil then
         settings.etc.sin_understaff_540 = 1
     end
+    -- 패널 크기(%)도 나중에 생긴 키다. 기본은 예전과 같은 80
+    -- panel size (percent) is a newer key too; the default stays 80 as before
+    settings.etc.scale_pct = Indun_panel_apply_scale(tonumber(settings.etc.scale_pct))
     g.indun_panel_settings = settings
     Indun_panel_save_settings()
 end
@@ -4599,7 +4632,17 @@ function Indun_panel_setting_frame_open() -- Indun_list_viewer_save_current_char
     skin_change:SetEventScript(ui.LBUTTONUP, "Indun_panel_frame_skin_select")
     skin_change:SetText("{ol}" .. ip_f(16) .. "SKIN SELECT")
     skin_change:SetTextTooltip(skin_text)
-    local top_row_right = x + skin_w
+    x = x + skin_w + IP_BTN_GAP * 2
+    -- 패널 크기 고르기(80% / 100%). SKIN SELECT 와 같은 메뉴 방식
+    -- panel size picker (80% / 100%), same context-menu pattern as SKIN SELECT
+    local scale_w = ip_s(125)
+    local scale_change = indun_panel:CreateOrGetControl("button", "scale_change", x, IP_BTN_Y, scale_w, IP_BTN_H)
+    AUTO_CAST(scale_change)
+    scale_change:SetEventScript(ui.LBUTTONUP, "Indun_panel_frame_scale_select")
+    scale_change:SetText(string.format("{ol}%sSIZE %d%%", ip_f(16), g.indun_panel_settings.etc.scale_pct or 80))
+    scale_change:SetTextTooltip(g.lang == "Japanese" and IP_TIP_OL .. "パネルの大きさ選択 (80% / 100%)" or
+                                    IP_TIP_OL .. "Select panel size (80% / 100%)")
+    local top_row_right = x + scale_w
     -- ショートカットアイコンのチェックボックス作成をループ処理に
     -- 목록은 IP_SHORTCUTS 하나뿐이다(예전엔 여기에도 같은 목록이 따로 있었다)
     local shortcut_icons = IP_SHORTCUTS
@@ -4813,6 +4856,39 @@ function Indun_panel_frame_skin_select_(skin_name)
     Indun_panel_save_settings()
     local indun_panel = ui.GetFrame(addon_name_lower .. "indun_panel")
     Indun_panel_frame_open(indun_panel)
+end
+
+function Indun_panel_frame_scale_select()
+    local context = ui.CreateContextMenu("indun_panel_scale_select", "{ol}Size Select", 0, 0, 0, 0)
+    ui.AddContextMenuItem(context, " ")
+    for _, pct in ipairs({80, 100}) do
+        ui.AddContextMenuItem(context, string.format("{ol}%d%%", pct),
+            string.format("Indun_panel_frame_scale_select_(%d)", pct))
+    end
+    ui.OpenContextMenu(context)
+end
+
+-- 크기를 바꾸면 패널을 새 크기로 다시 그린다. 위치는 저장된 x / y 그대로(setup_frame 이 SetPos).
+-- 드래그 저장은 건드리지 않는다(v1.0.7 위치 리셋 버그 재발 방지)
+-- redraw at the new size; the saved x / y is reused as is and the drag save is left alone
+function Indun_panel_frame_scale_select_(pct)
+    if g.indun_panel_scale_busy then
+        return
+    end
+    g.indun_panel_scale_busy = true
+    local ok, err = pcall(function()
+        local new_pct = Indun_panel_apply_scale(tonumber(pct))
+        g.indun_panel_settings.etc.scale_pct = new_pct
+        Indun_panel_save_settings()
+        local indun_panel = Indun_panel_frame_init(true)
+        if indun_panel then
+            Indun_panel_frame_open(indun_panel)
+        end
+    end)
+    g.indun_panel_scale_busy = false
+    if not ok then
+        g.log_to_file("Indun_panel_frame_scale_select_: " .. tostring(err))
+    end
 end
 
 function Indun_panel_frame_contents(configbtn)
